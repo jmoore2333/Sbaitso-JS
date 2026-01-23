@@ -1,0 +1,34 @@
+{
+  "name": "sbaitso-js",
+  "version": "1.0.0",
+  "description": "Dr. Sbaitso in the browser - authentic DOS TTS via JS-DOS",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "deploy": "npm run build && wrangler deploy",
+    "bundle": "./dos-bundle/build-bundle.sh"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0",
+    "wrangler": "^4.0.0"
+  },
+  "keywords": [
+    "dos",
+    "tts",
+    "text-to-speech",
+    "retro",
+    "sbaitso",
+    "emulation",
+    "js-dos",
+    "dosbox"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jmoore2333/Sbaitso-JS"
+  },
+  "author": "jmoore2333",
+  "homepage": "https://github.com/jmoore2333/Sbaitso-JS#readme"
+}

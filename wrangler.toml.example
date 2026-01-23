@@ -1,0 +1,13 @@
+# Cloudflare Workers configuration
+# Copy this to wrangler.toml and customize
+
+name = "sbaitso-js"
+compatibility_date = "2024-01-01"
+
+# Uncomment and modify for custom domain:
+# [[routes]]
+# pattern = "your-domain.com"
+# custom_domain = true
+
+[assets]
+directory = "./dist"

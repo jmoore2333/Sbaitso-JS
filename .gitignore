@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Wrangler
+.wrangler/
+.dev.vars
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# ===========================================
+# Creative Labs DOS Binaries (NOT INCLUDED)
+# ===========================================
+# These files are copyrighted by Creative Labs.
+# Users must obtain their own copies.
+# See README.md for instructions.
+
+dos-bundle/creative-labs/*.EXE
+dos-bundle/creative-labs/*.DRV
+dos-bundle/creative-labs/*.exe
+dos-bundle/creative-labs/*.drv
+
+# Built JS-DOS bundle (contains Creative Labs binaries)
+public/dos/*.jsdos
+public/dos/*.zip
+
+# Bundle staging directory
+dos-bundle/bundle-staging/
+
+# Local development notes
+CLAUDE.md
+.playwright-mcp/
