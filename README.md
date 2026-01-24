@@ -32,6 +32,7 @@ This project brings Dr. Sbaitso to your browser with **100% authentic voice synt
 | **Full Chatbot** | All original responses, commands, and personality quirks |
 | **DOS UI** | Pixel-perfect VGA colors, fonts, and layout |
 | **Easter Eggs** | `SAY PARITY`, profanity meltdown, and more |
+| **Mobile Support** | Works on iOS Safari, Android Chrome with tap-to-start |
 
 <details>
 <summary><b>Supported Commands</b></summary>
@@ -55,6 +56,7 @@ This project brings Dr. Sbaitso to your browser with **100% authentic voice synt
 ### Hidden Commands
 - `SAY PARITY` — Parity error cascade
 - Type `DEBUG` during loading — Reveal DOSBox window
+- Tap title during mobile loading — Reveal debug log
 
 </details>
 
@@ -203,6 +205,15 @@ sbaitso-js/
 - [Behavior Manifest](docs/research/behavior-manifest.md) — Complete chatbot behavior reference
 - [Visual Style](docs/research/visual-style.md) — DOS UI specifications
 - [Keyword Triggers](docs/research/keyword-triggers.md) — Response pattern documentation
+
+## Mobile Support
+
+Dr. Sbaitso works on mobile browsers including iOS Safari and Android Chrome. Due to browser autoplay policies, mobile users will see a **"Tap to Start"** button on the loading screen—this user gesture is required to unlock Web Audio before the emulator can produce sound.
+
+**Mobile features:**
+- Tap-to-start unlocks audio for authentic SBTALKER voice
+- Slower loading animation (JS-DOS takes longer on mobile)
+- Hidden debug log: tap the title during loading to reveal console output
 
 ## Known Issues & Roadmap
 

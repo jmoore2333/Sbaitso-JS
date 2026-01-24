@@ -25,6 +25,14 @@
 - May be related to JS-DOS v8 behavior when container starts at 1x1px
 - Audio still works correctly; this is a visual-only issue
 
+## Recently Fixed
+
+### Mobile Audio Support
+- [x] Voice/TTS now works on mobile browsers (iOS Safari, Android Chrome, etc.)
+- Mobile browsers require a user gesture before Web Audio can play
+- Solution: "Tap to Start" screen on mobile unlocks audio before JS-DOS initializes
+- Debug log available on mobile: tap the title during loading to reveal
+
 ## In Progress
 
 - Validating chatbot responses against original behavior

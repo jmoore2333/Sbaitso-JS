@@ -109,6 +109,71 @@
       100% { content: ''; }
     }
 
+    /* Tap to start button (mobile) */
+    .tap-to-start {
+      display: none;
+      margin-top: 32px;
+      padding: 16px 32px;
+      color: #FFFF55;
+      font-size: 20px;
+      border: 2px solid #FFFF55;
+      cursor: pointer;
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+
+    .tap-to-start.visible {
+      display: block;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+
+    /* Hide loading bar/dots when showing tap-to-start */
+    #loading-screen.waiting-for-tap .loading-bar,
+    #loading-screen.waiting-for-tap .loading-dots {
+      display: none;
+    }
+
+    /* Slower loading animation for mobile (JS-DOS takes longer) */
+    #loading-screen.mobile-loading .loading-bar-fill {
+      animation: loading-progress-slow 8s ease-in-out forwards;
+    }
+
+    @keyframes loading-progress-slow {
+      0% { width: 0%; }
+      15% { width: 10%; }
+      30% { width: 25%; }
+      50% { width: 45%; }
+      70% { width: 65%; }
+      85% { width: 80%; }
+      100% { width: 100%; }
+    }
+
+    /* Mobile debug log (tap title to reveal) */
+    .debug-log {
+      position: fixed;
+      bottom: 10px;
+      left: 10px;
+      right: 10px;
+      max-height: 150px;
+      overflow-y: auto;
+      background: rgba(0, 0, 0, 0.9);
+      color: #00FF00;
+      font-size: 10px;
+      font-family: monospace;
+      padding: 8px;
+      border: 1px solid #00FF00;
+      display: none;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    .debug-log.visible {
+      display: block;
+    }
+
     /* Main screen container */
     #screen {
       background-color: #0000AA;
@@ -312,12 +377,14 @@
 <body class="color-1">
   <!-- Loading Screen -->
   <div id="loading-screen">
-    <div class="loading-title">D R    S B A I T S O</div>
+    <div id="loading-title" class="loading-title">D R    S B A I T S O</div>
     <div class="loading-text">INITIALIZING SOUND BLASTER TTS ENGINE</div>
     <div class="loading-bar">
       <div class="loading-bar-fill"></div>
     </div>
     <div class="loading-dots">Reticulating splines</div>
+    <div id="tap-to-start" class="tap-to-start">TAP TO START</div>
+    <div id="debug-log" class="debug-log"></div>
   </div>
 
   <!-- Quit Overlay -->
