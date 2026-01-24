@@ -8,6 +8,122 @@
 import { Sbaitso } from './api/sbaitso.js';
 import { initUI } from './ui/index.js';
 
+/**
+ * Detect if running on a mobile device.
+ * Mobile browsers require a user gesture before Web Audio can play.
+ */
+function isMobile() {
+  const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  const mobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+  // iPad with desktop mode reports as Macintosh but has touch
+  const iPadDesktopMode = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 2;
+  return hasTouch && (mobileUA || iPadDesktopMode);
+}
+
+/**
+ * Setup on-screen debug log for mobile (tap title to reveal).
+ * Shows console output directly on the loading screen.
+ */
+function setupMobileDebugLog() {
+  const debugLog = document.getElementById('debug-log');
+  const loadingTitle = document.getElementById('loading-title');
+  if (!debugLog || !loadingTitle) return;
+
+  // Tap title to toggle debug log
+  loadingTitle.addEventListener('click', () => {
+    debugLog.classList.toggle('visible');
+  });
+
+  // Intercept console methods
+  const originalLog = console.log;
+  const originalWarn = console.warn;
+  const originalError = console.error;
+
+  function appendLog(prefix, args) {
+    const msg = Array.from(args).map(a =>
+      typeof a === 'object' ? JSON.stringify(a) : String(a)
+    ).join(' ');
+    debugLog.textContent += prefix + msg + '\n';
+    debugLog.scrollTop = debugLog.scrollHeight;
+  }
+
+  console.log = function(...args) {
+    originalLog.apply(console, args);
+    appendLog('', args);
+  };
+  console.warn = function(...args) {
+    originalWarn.apply(console, args);
+    appendLog('[WARN] ', args);
+  };
+  console.error = function(...args) {
+    originalError.apply(console, args);
+    appendLog('[ERR] ', args);
+  };
+}
+
+/**
+ * Pre-warm the audio system by creating an AudioContext and playing silence.
+ * Must be called synchronously within a user gesture handler.
+ */
+function warmUpAudio() {
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioContext();
+    if (ctx.state === 'suspended') {
+      ctx.resume();
+    }
+    // Play a tiny silent buffer to fully activate the audio system
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start(0);
+    console.log('[Mobile] Audio pre-warmed, state:', ctx.state);
+    window._warmupAudioContext = ctx;
+  } catch (err) {
+    console.warn('[Mobile] Audio warm-up failed:', err.message);
+  }
+}
+
+/**
+ * Wait for user tap/click before proceeding.
+ * Required on mobile for Web Audio to work.
+ */
+function waitForUserGesture() {
+  return new Promise(resolve => {
+    const loadingScreen = document.getElementById('loading-screen');
+    const tapButton = document.getElementById('tap-to-start');
+
+    loadingScreen.classList.add('waiting-for-tap');
+    tapButton.classList.add('visible');
+    updateLoadingText('WELCOME TO SBAITSO-JS');
+
+    const handleGesture = (e) => {
+      e.preventDefault();
+      tapButton.removeEventListener('click', handleGesture);
+      tapButton.removeEventListener('touchend', handleGesture);
+      loadingScreen.removeEventListener('click', handleGesture);
+      loadingScreen.removeEventListener('touchend', handleGesture);
+
+      // Pre-warm audio immediately in gesture handler
+      warmUpAudio();
+
+      tapButton.classList.remove('visible');
+      loadingScreen.classList.remove('waiting-for-tap');
+      loadingScreen.classList.add('mobile-loading');
+
+      console.log('[Mobile] User gesture received, audio unlocked');
+      resolve();
+    };
+
+    // Use touchend (reliable on iOS) and click (desktop fallback)
+    tapButton.addEventListener('click', handleGesture);
+    tapButton.addEventListener('touchend', handleGesture);
+    loadingScreen.addEventListener('click', handleGesture);
+    loadingScreen.addEventListener('touchend', handleGesture);
+  });
+}
+
 // Update loading progress text
 function updateLoadingText(text) {
   const loadingText = document.querySelector('.loading-text');
@@ -78,8 +194,23 @@ function showDosboxWindow() {
 }
 
 async function main() {
+  const mobile = isMobile();
+
+  // Setup mobile debug log (tap title to reveal)
+  if (mobile) {
+    setupMobileDebugLog();
+  }
+
   console.log('Dr. Sbaitso initializing...');
+  console.log('[Init] Mobile device:', mobile);
   setupDebugMode();
+
+  // On mobile, wait for user gesture before initializing (required for audio)
+  if (mobile) {
+    console.log('[Mobile] Waiting for user gesture to unlock audio...');
+    await waitForUserGesture();
+  }
+
   updateLoadingText('INITIALIZING SOUND BLASTER TTS ENGINE');
 
   const sbaitso = new Sbaitso();
