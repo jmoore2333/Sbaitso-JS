@@ -343,11 +343,31 @@ describe('checkHeadersFile', () => {
       'Cross-Origin-Opener-Policy: same-origin',
       'Permissions-Policy: camera=()',
       'Strict-Transport-Security: max-age=15552000',
-      "Content-Security-Policy: default-src 'self';",
+      "Content-Security-Policy: object-src 'none';",
+      "Content-Security-Policy-Report-Only: default-src 'self';",
     ]) {
       assert.ok(everyPath.includes(`  ${header}`), header);
     }
     assert.doesNotMatch(everyPath, /Cache-Control/i);
+  });
+
+  test("the committed CSP does not block Cloudflare's injected inline script", () => {
+    // Cloudflare injects an inline script into every page, and a static file
+    // cannot send a per-response nonce for it, so scripts are only reported
+    const policy = (name) => HEADERS.match(new RegExp(`^  ${name}: (.+)$`, 'm'))?.[1] ?? '';
+    const enforced = policy('Content-Security-Policy');
+    const reportOnly = policy('Content-Security-Policy-Report-Only');
+    assert.doesNotMatch(enforced, /\b(default|script)-src\b/);
+    for (const directive of ["object-src 'none'", "base-uri 'none'", "form-action 'none'",
+      "frame-ancestors 'none'"]) {
+      assert.ok(enforced.includes(directive), directive);
+    }
+    const scriptSrc = reportOnly.split(';').map((part) => part.trim())
+      .find((part) => part.startsWith('script-src '));
+    assert.ok(scriptSrc, 'no script-src in the report-only policy');
+    assert.doesNotMatch(scriptSrc, /'unsafe-inline'/);
+    // Browsers ignore frame-ancestors in a report-only policy
+    assert.doesNotMatch(reportOnly, /frame-ancestors/);
   });
 
   test('flags a header set by /* and by a narrower rule', () => {
