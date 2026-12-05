@@ -337,13 +337,30 @@ export function planUtterance(text, budget = MAX_SPOKEN_CHARS) {
  * the BIOS buffer holds only 15 keys and the rest of that line is lost.
  * Prose runs ~100 ms per character; digits are read one by one at
  * ~0.5-0.6 s each; symbols SBTALKER reads aloud, such as '(' and '%', cost
- * up to ~1.3 s; commas and '...' add pauses.
+ * up to ~1.3 s; commas and '...' add pauses; a W standing alone is spelled.
+ * The estimate never shrinks as text grows.
  *
  * @param {string} text - Line being spoken
  * @returns {number} Estimated duration in milliseconds
  */
 export function estimateSpeechDuration(text) {
   const s = String(text ?? '');
+  let ms = speechMsUnfloored(s);
+  // 'W' alone is spelled but 'WO' is not, so a line gets at least the
+  // estimate of its start up to any W that opens a word.
+  for (const { index } of s.matchAll(/(?<![A-Z0-9])W(?=[A-Z0-9])/gi)) {
+    ms = Math.max(ms, speechMsUnfloored(s.slice(0, index + 1)));
+  }
+  return Math.max(MIN_SPEECH_MS, ms);
+}
+
+/**
+ * The speech-length model behind estimateSpeechDuration(), without its
+ * floor and without the rule that keeps it from shrinking.
+ * @param {string} s - Line being spoken
+ * @returns {number} Milliseconds
+ */
+function speechMsUnfloored(s) {
   let ms = SPEECH_OVERHEAD_MS;
   for (const char of s) {
     if (char >= '0' && char <= '9') ms += MS_PER_DIGIT;
@@ -355,10 +372,10 @@ export function estimateSpeechDuration(text) {
   // the ellipsis allowance that adds up (20 dots: 2.5 s of silence).
   for (const run of s.match(/\.{4,}/g) || []) ms += (run.length - 3) * MS_PER_EXTRA_DOT;
   // A W standing alone is spelled "double-u", ~600 ms ('W W W W W W W W':
-  // 5.1 s). Counted once a separator follows, so adding text never lowers
-  // the estimate.
-  ms += (s.match(/(?<![A-Z0-9])W(?=[^A-Z0-9])/gi) || []).length * MS_PER_SPELLED_W;
-  return Math.max(MIN_SPEECH_MS, ms);
+  // 5.1 s), at the end of a line too: the name prompt speaks each typed
+  // letter as a line of its own, and 'W' alone ends 717 ms after Enter.
+  ms += (s.match(/(?<![A-Z0-9])W(?![A-Z0-9])/gi) || []).length * MS_PER_SPELLED_W;
+  return ms;
 }
 
 /**

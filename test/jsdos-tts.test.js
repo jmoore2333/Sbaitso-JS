@@ -492,7 +492,26 @@ describe('estimateSpeechDuration', () => {
       assert.ok(estimateSpeechDuration(line) >= ms + 200, `${line}: ${estimateSpeechDuration(line)} < ${ms}`);
     }
     // Only a W standing alone is spelled: 'WWW' took 381 ms
-    assert.equal(estimateSpeechDuration('WWW X'), estimateSpeechDuration('ABC X'));
+    assert.equal(estimateSpeechDuration('WWW XYZ'), estimateSpeechDuration('ABC XYZ'));
+  });
+
+  it('covers a W typed at the name prompt, which is spoken as a line of its own', () => {
+    // 'W' alone: audio ends 717 ms after Enter. The estimate is timed from
+    // the end of Enter's hold and gap; it must end well after the audio.
+    const afterEnterMs = TYPING_CADENCE.enterHoldMs + TYPING_CADENCE.enterGapMs;
+    assert.ok(afterEnterMs + estimateSpeechDuration('W') >= 717 + 300);
+    assert.equal(estimateSpeechDuration('w'), estimateSpeechDuration('W'));
+  });
+
+  it('never decreases as text grows, through a W spelled alone', () => {
+    for (const sample of ['WORLD', 'SAY W, WAIT', 'W W WWW WOW W', 'HOW WILL WE W']) {
+      let previous = 0;
+      for (let i = 1; i <= sample.length; i++) {
+        const next = estimateSpeechDuration(sample.slice(0, i));
+        assert.ok(next >= previous, sample.slice(0, i));
+        previous = next;
+      }
+    }
   });
 });
 
