@@ -11,12 +11,24 @@
  * the first document keydown, and a synthetic one would use up that one-shot
  * listener without user activation, leaving keyboard-only users silent.
  *
+ * Pacing is closed loop where the browser allows it: an analyser on the
+ * js-dos audio output (audio-activity.js) tells when SBTALKER has finished a
+ * line, so the next line is typed only after the speech, and the input
+ * unlocks soon after it. The open-loop estimate stays as the cap and the
+ * fallback (see waitForSpeechEnd).
+ *
  * The pure helpers (normalizeForSbtalker, toKeySequence, chunkLine,
- * planUtterance, estimateSpeechDuration) touch no browser APIs and are
- * unit-tested in Node.
+ * planUtterance, estimateSpeechDuration, longestPauseMs) touch no browser
+ * APIs and are unit-tested in Node.
  */
 
 import { BUNDLE_URL, JSDOS_PATH_PREFIX } from './jsdos-config.js';
+import {
+  audioActivity,
+  createSpeechEndTracker,
+  installAudioTap,
+  releaseAudioTap,
+} from './audio-activity.js';
 
 // ================================================================
 // Key codes and limits
@@ -56,6 +68,7 @@ const MS_PER_CHAR = 100;
 const MS_PER_DIGIT = 600;
 const MS_PER_COMMA = 250;
 const MS_PER_ELLIPSIS = 400;
+const MS_PER_EXTRA_DOT = 50;
 const MIN_SPEECH_MS = 500;
 
 // Symbols SBTALKER reads aloud as words, with their cost (replaces
@@ -66,6 +79,44 @@ const SPOKEN_SYMBOL_MS = new Map([
   ['"', 500], ['#', 600], ['$', 500], ['%', 600], ['&', 500], ['(', 1100],
   [')', 1000], ['*', 600], ['+', 500], ['=', 600], ['@', 400], ['^', 1300],
 ]);
+
+// Silent pauses inside a line, see longestPauseMs(). SBTALKER pauses for
+// every mark in a run and a run can be any length, so the bound grows with
+// it: up to ~132 ms per mark measured (table below).
+const PAUSE_BASE_MS = 50;
+const MS_PER_PAUSE_MARK = 140;
+
+// Closed-loop pacing, see waitForSpeechEnd(). Levels are the RMS of the
+// analyser window (2048 samples, ~43 ms) on the js-dos output. Measured on
+// the real bundle (headless Chromium, 48 kHz, 20/30 typing, from Enter):
+//   between lines              0.0 exactly (digital silence)
+//   speech start (>= 0.01)     158-274 ms over 95 lines; slowest
+//                              '14581 99999 31337'
+//   longest pause, ordinary    405 ms meltdown line ('!${"? ,'), 323 ms
+//   lines                      196-char prose with '...', 304 ms
+//                              'PARITY ERR ... 12345 ???', 160 ms ', '
+//   pause per mark in a run    ~132 ms '.' ',' (100 commas: 13.2 s),
+//                              ~67 ms '?' ';' "'" '_', 0 for '!' ':' '-'
+// SILENCE_MS = 405 + 345 margin; a line whose run of marks can pause
+// longer waits longestPauseMs() + PAUSE_MARGIN_MS. START_TIMEOUT_MS is 7x
+// the slowest start (a line opening with a long run starts later and
+// falls back to the estimate).
+const START_LEVEL = 0.01;
+const QUIET_LEVEL = 0.001;
+const SILENCE_MS = 750;
+const PAUSE_MARGIN_MS = 300;
+const START_TIMEOUT_MS = 2000;
+const POLL_MS = 25;
+
+/** The closed-loop pacing constants, for tests and diagnostics. */
+export const SPEECH_PACING = Object.freeze({
+  startLevel: START_LEVEL,
+  quietLevel: QUIET_LEVEL,
+  silenceMs: SILENCE_MS,
+  pauseMarginMs: PAUSE_MARGIN_MS,
+  startTimeoutMs: START_TIMEOUT_MS,
+  pollMs: POLL_MS,
+});
 
 const CI_TIMEOUT_MS = 30000;
 const BOOT_SETTLE_MS = 5000;
@@ -285,7 +336,28 @@ export function estimateSpeechDuration(text) {
   }
   ms += (s.match(/,/g) || []).length * MS_PER_COMMA;
   ms += (s.match(/\.{2,}/g) || []).length * MS_PER_ELLIPSIS;
+  // A run of dots pauses ~130 ms per dot, more than the prose rate; past
+  // the ellipsis allowance that adds up (20 dots: 2.5 s of silence).
+  for (const run of s.match(/\.{4,}/g) || []) ms += (run.length - 3) * MS_PER_EXTRA_DOT;
   return Math.max(MIN_SPEECH_MS, ms);
+}
+
+/**
+ * Upper bound on the longest silence SBTALKER leaves inside a line. Marks
+ * (anything but letters, digits and spaces) pause, a run of them pauses
+ * for the whole run, and spaces do not end a run: 'A , , , B' pauses as
+ * long as 'A ,,, B'. Lines without marks pause only briefly (~110 ms).
+ *
+ * @param {string} text - Line being spoken
+ * @returns {number} Milliseconds; 0 when the line has no marks
+ */
+export function longestPauseMs(text) {
+  let longest = 0;
+  for (const run of String(text ?? '').toUpperCase().match(/[^A-Z0-9]+/g) || []) {
+    const marks = run.replace(/ /g, '').length;
+    if (marks > 0) longest = Math.max(longest, PAUSE_BASE_MS + marks * MS_PER_PAUSE_MARK);
+  }
+  return longest;
 }
 
 // ================================================================
@@ -304,6 +376,7 @@ let readyWaiters = [];
 let speakChain = Promise.resolve();
 let replyBudget = MAX_SPOKEN_CHARS;
 let timeScale = 1;     // Test hook: 0 makes every wait immediate
+let activity = audioActivity; // Speech detector; tests swap in a fake
 const pendingWaits = new Set(); // Finishers of waits that shutdown cuts short
 
 /**
@@ -423,6 +496,94 @@ export function visibleDelay(ms) {
   });
 }
 
+/** @returns {number} Milliseconds on a monotonic clock */
+function now() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+/**
+ * Wait until SBTALKER has finished speaking a line that was just entered.
+ *
+ * Closed loop when the audio tap works: once speech has started, the line
+ * is over after continuous quiet longer than any pause it can hold:
+ * SILENCE_MS, or longestPauseMs(line) + PAUSE_MARGIN_MS when a long run of
+ * marks pauses longer. Quiet counts only while the page is visible and the
+ * AudioContext runs, and starts afresh when the page comes back (js-dos
+ * paused the emulator, which sounds like silence).
+ * The open-loop estimate, in visible time, caps the wait, so the worst case
+ * is the old timed pacing. It is also the fallback when there is no tap,
+ * when the context is not running as the line starts (keyboard-only boot
+ * before the first key), or when no speech starts within START_TIMEOUT_MS.
+ * Polls only while waiting; shutdownTTS() ends the wait at once.
+ *
+ * @param {string} line - The line just typed (sets the estimate)
+ * @returns {Promise<void>}
+ */
+function waitForSpeechEnd(line) {
+  const estimateMs = estimateSpeechDuration(line);
+  const detector = activity;
+  if (!detector || !detector.available()) return visibleDelay(estimateMs);
+
+  const doc = getDocument();
+  const isHidden = () => Boolean(doc && doc.hidden);
+  const capMs = estimateMs * timeScale;
+  const pollMs = Math.max(1, POLL_MS * timeScale);
+  const silenceMs = Math.max(SILENCE_MS, longestPauseMs(line) + PAUSE_MARGIN_MS);
+  const tracker = createSpeechEndTracker({
+    startLevel: START_LEVEL,
+    quietLevel: QUIET_LEVEL,
+    silenceMs: silenceMs * timeScale,
+    startTimeoutMs: START_TIMEOUT_MS * timeScale,
+  });
+
+  return new Promise((resolve) => {
+    let bankedMs = 0;                       // Visible time before the current stretch
+    let shownAt = isHidden() ? null : now(); // Start of the current visible stretch
+    let capTimer = null;
+    let pollTimer = null;
+    const visibleMs = () => bankedMs + (shownAt === null ? 0 : now() - shownAt);
+    const stopTimers = () => {
+      clearTimeout(capTimer);
+      clearTimeout(pollTimer);
+      capTimer = null;
+      pollTimer = null;
+    };
+    const finish = () => {
+      stopTimers();
+      if (doc) doc.removeEventListener('visibilitychange', onChange);
+      pendingWaits.delete(finish);
+      resolve();
+    };
+    const poll = () => {
+      pollTimer = null;
+      const countable = !isHidden() && detector.available();
+      const phase = tracker.update(visibleMs(), detector.level(), countable);
+      if (phase === 'ended') finish();
+      else if (phase !== 'no-start') pollTimer = setTimeout(poll, pollMs);
+    };
+    const run = () => {
+      capTimer = setTimeout(finish, Math.max(0, capMs - visibleMs()));
+      poll();
+    };
+    const onChange = () => {
+      if (isHidden() && shownAt !== null) {
+        bankedMs += now() - shownAt;
+        shownAt = null;
+        stopTimers();
+      } else if (!isHidden() && shownAt === null) {
+        shownAt = now();
+        tracker.restartQuiet();
+        run();
+      }
+    };
+    if (doc) doc.addEventListener('visibilitychange', onChange);
+    pendingWaits.add(finish);
+    if (shownAt !== null) run();
+  });
+}
+
 /** Resolve everyone waiting for readiness. */
 function settleReadyWaiters(ok) {
   const waiters = readyWaiters;
@@ -460,6 +621,8 @@ async function startEmulator(generation) {
   let element = null;
 
   console.log('[JS-DOS TTS] Initializing...');
+  // Before Dos(): js-dos creates its audio node while the emulator starts
+  installAudioTap();
   try {
     // Wait for Dos to be available (loaded from CDN)
     if (typeof Dos === 'undefined') {
@@ -549,6 +712,7 @@ export function shutdownTTS() {
   initGeneration++;
   settleReadyWaiters(false);
   [...pendingWaits].forEach((finish) => finish());
+  releaseAudioTap(); // js-dos closes that AudioContext; a new boot taps afresh
 
   shutdownPromise = teardown(ci, props, element).then(() => {
     if (wasActive) console.log('[JS-DOS TTS] Shut down');
@@ -661,7 +825,7 @@ async function speakNow(text, options) {
     if (status !== 'ready') return;
     await typeLine(line);
     if (status !== 'ready') return; // shut down mid-line
-    await visibleDelay(estimateSpeechDuration(line));
+    await waitForSpeechEnd(line);
   }
 }
 
@@ -722,6 +886,7 @@ export function __resetForTest() {
   speakChain = Promise.resolve();
   replyBudget = MAX_SPOKEN_CHARS;
   timeScale = 1;
+  activity = audioActivity;
 }
 
 /**
@@ -738,6 +903,14 @@ export function __setCIForTest(ci, { timeScale: scale = 0 } = {}) {
   timeScale = scale;
   status = 'ready';
   settleReadyWaiters(true);
+}
+
+/**
+ * Use a fake speech detector instead of the js-dos audio tap.
+ * @param {{level: function(): number, available: function(): boolean}|null} detector
+ */
+export function __setAudioActivityForTest(detector) {
+  activity = detector;
 }
 
 export default { initTTS, speak, speakChar, isTTSReady, waitForReady, shutdownTTS };
