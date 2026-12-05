@@ -32,9 +32,10 @@ In scope:
 
 - Script injection or HTML injection in the page.
 - Ways to make the site load or run code it should not, such as gaps in the
-  Content-Security-Policy or other headers in `public/_headers`. The CSP's
-  fetch directives, script-src included, are report-only on purpose: the
-  comment in that file explains why.
+  Content-Security-Policy or other headers in `public/_headers`. The live
+  site's console shows one CSP error per page view for an inline script that
+  Cloudflare injects. Blocking that script is intended: the comment in
+  `public/_headers` explains why.
 - Problems in the build, the deploy guard (`scripts/check-deploy.mjs`) or CI
   that could publish files that should not be public.
 

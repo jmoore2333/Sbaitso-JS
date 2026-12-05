@@ -12,17 +12,16 @@
 # Analytics. js-dos evals the emulator code it fetches and runs it in blob:
 # workers and AudioWorklets, hence 'unsafe-eval' and blob:.
 #
-# The fetch directives (default-src, script-src and the rest) are sent as
-# Content-Security-Policy-Report-Only: browsers log what they would block but
-# block nothing. Cloudflare injects an inline JavaScript Detections script
-# into every page, and with Bot Fight Mode on that cannot be turned off. The
-# script's text changes with every response, so no hash fits it, and a static
-# file cannot send the per-response nonce Cloudflare would copy onto it, so
-# browsers log a report-only message for it. object-src, base-uri,
-# form-action and frame-ancestors never touch Cloudflare's scripts, so they
-# stay enforced (frame-ancestors does nothing in a report-only policy).
-# Cache-Control: no-transform would stop the injection, but it also stops
-# the Web Analytics beacon injection and edge compression.
+# The CSP is enforced, so on a zone with Bot Fight Mode the inline
+# JavaScript Detections script Cloudflare injects into each page is
+# blocked, and browsers log one CSP error per page view. That is expected.
+# On Free and Pro plans nothing acts on that script's result: acting on it
+# needs a WAF rule on cf.bot_management.js_detection.passed (Enterprise Bot
+# Management). Letting it run would need 'unsafe-inline', or a fresh nonce
+# in this header on every response, which a static file cannot send.
+# Cache-Control: no-transform would also stop the injection, but it stops
+# the Web Analytics beacon and edge compression too.
+# https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/
 
 /*
   X-Content-Type-Options: nosniff
@@ -31,8 +30,7 @@
   Cross-Origin-Opener-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), midi=(), payment=(), display-capture=()
   Strict-Transport-Security: max-age=15552000
-  Content-Security-Policy: object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
-  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://static.cloudflareinsights.com 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cdn.jsdelivr.net https://cloudflareinsights.com; worker-src 'self' blob:; media-src 'self' blob:
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://static.cloudflareinsights.com 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cdn.jsdelivr.net https://cloudflareinsights.com; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 
 # Vite output: file names carry a content hash, so they never change.
 /assets/*
