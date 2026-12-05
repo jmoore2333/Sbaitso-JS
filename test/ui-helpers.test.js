@@ -49,7 +49,7 @@ describe('speakLines', () => {
 
   it('can mark the first line as a continuation as well', async () => {
     const calls = [];
-    await speakLines(async (line, options) => { calls.push(options.continuation); }, 'A\nB', { continuation: true });
+    await speakLines(async (_line, options) => { calls.push(options.continuation); }, 'A\nB', { continuation: true });
     assert.deepEqual(calls, [true, true]);
   });
 
