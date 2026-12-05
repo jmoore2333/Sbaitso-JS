@@ -1,0 +1,7 @@
+# Files in dist/ that Wrangler must not upload (gitignore syntax).
+# Vite copies everything in public/, including these. scripts/check-deploy.mjs
+# reads this file too: files matched here are not treated as deploy errors.
+.DS_Store
+**/.DS_Store
+.gitkeep
+**/.gitkeep

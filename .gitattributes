@@ -1,0 +1,17 @@
+# Store text with LF line endings and check it out with LF on every platform.
+# JS-DOS v8 cannot parse a dosbox.conf with CRLF line endings.
+* text=auto eol=lf
+
+# Never convert line endings in binaries. Patterns are case-sensitive on
+# Linux, so the DOS extensions are listed in both cases.
+*.COM binary
+*.EXE binary
+*.DRV binary
+*.com binary
+*.exe binary
+*.drv binary
+*.jsdos binary
+*.ttf binary
+*.png binary
+*.zip binary
+*.wasm binary

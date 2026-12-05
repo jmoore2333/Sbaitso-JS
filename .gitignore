@@ -6,7 +6,11 @@ dist/
 
 # Wrangler
 .wrangler/
+# Local deploy config (copy wrangler.toml.example). It names the real Worker.
+wrangler.toml
 .dev.vars
+.dev.vars.*
+!.dev.vars.example
 
 # OS files
 .DS_Store
