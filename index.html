@@ -314,6 +314,14 @@
       margin-bottom: 2px;
     }
 
+    /* No blinking/pulsing for users who ask for reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      .cursor,
+      .tap-to-start {
+        animation: none;
+      }
+    }
+
     /* Hide input when in certain states */
     #input-container.hidden {
       display: none;
@@ -403,12 +411,12 @@
       <div class="header-copyright">(c) Copyright Creative Labs, Inc. <span class="year">1992</span>, <span class="rights">all rights reserved</span></div>
     </div>
 
-    <div id="terminal"><span id="output"></span><span id="input-container" class="input-line"><span class="prompt">&gt;</span><input type="text" id="input" autocomplete="off" autofocus><span class="cursor"></span></span></div>
+    <div id="terminal"><span id="output" role="log" aria-live="polite"></span><span id="input-container" class="input-line"><span class="prompt">&gt;</span><input type="text" id="input" autocomplete="off" maxlength="200" aria-label="Message to Dr. Sbaitso"><span class="cursor" aria-hidden="true"></span></span></div>
   </div>
 
-  <!-- JS-DOS v8 for authentic SBTALKER TTS -->
-  <link rel="stylesheet" href="https://v8.js-dos.com/latest/js-dos.css">
-  <script src="https://v8.js-dos.com/latest/js-dos.js"></script>
+  <!-- JS-DOS v8 for authentic SBTALKER TTS (pinned version + Subresource Integrity) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/js-dos@8.5.4/dist/js-dos.css" integrity="sha384-Nqtz7DRVQ5aSpm4BYwp2cSB2Zx6Ub0HlwBNEN5XHPTP/2U4IKIQZe8s3ynQBfqFt" crossorigin="anonymous">
+  <script src="https://cdn.jsdelivr.net/npm/js-dos@8.5.4/dist/js-dos.js" integrity="sha384-grf1+bjul1v7Lq5bgBfgalz8R4/pQ+kfVWhPNxID8IPjcfhw9Y3J8orxbNg8z+qm" crossorigin="anonymous"></script>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
