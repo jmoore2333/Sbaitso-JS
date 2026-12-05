@@ -347,8 +347,11 @@ export function estimateSpeechDuration(text) {
   const s = String(text ?? '');
   let ms = speechMsUnfloored(s);
   // 'W' alone is spelled but 'WO' is not, so a line gets at least the
-  // estimate of its start up to any W that opens a word.
-  for (const { index } of s.matchAll(/(?<![A-Z0-9])W(?=[A-Z0-9])/gi)) {
+  // estimate of its start up to any W that opens a word. The character
+  // before the W is matched, not looked behind at: Safari before 16.4
+  // cannot parse a lookbehind, and one such regex stops the app loading.
+  for (const match of s.matchAll(/(^|[^A-Z0-9])W(?=[A-Z0-9])/gi)) {
+    const index = match.index + match[1].length; // The W itself
     ms = Math.max(ms, speechMsUnfloored(s.slice(0, index + 1)));
   }
   return Math.max(MIN_SPEECH_MS, ms);
@@ -374,7 +377,8 @@ function speechMsUnfloored(s) {
   // A W standing alone is spelled "double-u", ~600 ms ('W W W W W W W W':
   // 5.1 s), at the end of a line too: the name prompt speaks each typed
   // letter as a line of its own, and 'W' alone ends 717 ms after Enter.
-  ms += (s.match(/(?<![A-Z0-9])W(?![A-Z0-9])/gi) || []).length * MS_PER_SPELLED_W;
+  // (No lookbehind, see estimateSpeechDuration.)
+  ms += (s.match(/(?:^|[^A-Z0-9])W(?![A-Z0-9])/gi) || []).length * MS_PER_SPELLED_W;
   return ms;
 }
 
