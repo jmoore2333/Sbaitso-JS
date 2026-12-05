@@ -428,6 +428,22 @@ describe('pronoun reflection', () => {
     'I THINK YOU ARE WRONG': 'YOU THINK I AM WRONG',
     'I AM ANGRY AT YOU, MY FRIEND.': 'YOU ARE ANGRY AT ME, YOUR FRIEND.',
     'MYSELF AND YOURSELF': 'YOURSELF AND MYSELF',
+    // "YOU" after an auxiliary that starts a question is the subject, even at
+    // the end of a clause
+    'HOW OLD ARE YOU': 'HOW OLD AM I',
+    'ARE YOU': 'AM I',
+    'DO YOU': 'DO I',
+    'WERE YOU': 'WAS I',
+    "YOU LIKE ME, DON'T YOU": "I LIKE YOU, DON'T I",
+    "AREN'T YOU HAPPY": "AREN'T I HAPPY",
+    'HAVE YOU SEEN IT': 'HAVE I SEEN IT',
+    'HAVE YOU': 'HAVE I',
+    'HOW LONG HAVE YOU BEEN SAD': 'HOW LONG HAVE I BEEN SAD',
+    // ...but not after a statement's own subject, or after AM / WAS
+    'I HAVE YOU': 'YOU HAVE ME',
+    'I DID YOU A FAVOR': 'YOU DID ME A FAVOR',
+    'IT WAS YOU': 'IT WAS ME',
+    'I AM YOU': 'YOU ARE ME',
   };
   for (const [input, expected] of Object.entries(cases)) {
     it(`${input} -> ${expected}`, () => {
@@ -435,16 +451,29 @@ describe('pronoun reflection', () => {
     });
   }
 
+  it('reads the text before as context, without returning it', () => {
+    assert.equal(reflectPronouns('YOU A LOT', 'I LIKE'), 'ME A LOT');
+    assert.equal(reflectPronouns('YOU TO THANK', 'I HAVE'), 'ME TO THANK');
+    assert.equal(reflectPronouns('YOU ARE SMART', 'I THINK'), 'I AM SMART');
+    assert.equal(reflectPronouns('YOUR JOB', 'I HATE'), 'MY JOB');
+  });
+
   it('echoes I-statements in the second person', () => {
     const bot = newBot();
     assert.equal(bot.respond('I am sad about my job.'), 'WHY ARE YOU SAD ABOUT YOUR JOB?');
     assert.equal(bot.respond('I hate you'), 'WHY DO YOU HATE ME?');
+    assert.equal(bot.respond('I like you a lot'), 'WHY DO YOU LIKE ME A LOT?');
+    assert.equal(bot.respond('I hate you so much'), 'WHY DO YOU HATE ME SO MUCH?');
+    assert.equal(bot.respond('I have you'), 'WHY DO YOU HAVE ME?');
   });
 
   it('reflects questions back', () => {
     const bot = newBot();
     assert.equal(bot.respond('Can I trust my doctor?'), 'WHY DO YOU ASK CAN YOU TRUST YOUR DOCTOR?');
     assert.equal(bot.respond('Do you like me?'), 'WHY DO YOU ASK DO I LIKE YOU?');
+    assert.equal(bot.respond('How old are you?'), 'WHY DO YOU ASK HOW OLD AM I?');
+    assert.equal(bot.respond('Are you?'), 'WHY DO YOU ASK AM I?');
+    assert.equal(bot.respond('Have you seen it?'), 'WHY DO YOU ASK HAVE I SEEN IT?');
   });
 });
 

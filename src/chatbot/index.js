@@ -234,11 +234,23 @@ const REFLECTIONS = {
 
 // Context for "YOU": a subject ("YOU ARE", "DO YOU", "THINK YOU") becomes "I",
 // an object ("I LOVE YOU", "ANGRY AT YOU") becomes "ME".
-const AUXILIARIES = new Set([
-  'AM', 'ARE', 'WAS', 'WERE', 'DO', 'DID', "DON'T", "DIDN'T", 'CAN', "CAN'T",
-  'COULD', 'WILL', "WON'T", 'WOULD', 'SHALL', 'SHOULD', 'MAY', 'MIGHT', 'MUST',
-  'HAVE', 'HAD',
+//
+// In a question these auxiliaries come before their subject, so a "YOU" after
+// them is the subject even at the end of a clause: "HOW OLD ARE YOU" ->
+// "HOW OLD AM I", "YOU LIKE ME, DON'T YOU" -> "I LIKE YOU, DON'T I".
+const INVERTING = new Set([
+  'ARE', "AREN'T", 'WERE', "WEREN'T", 'DO', "DON'T", 'DID', "DIDN'T",
+  'CAN', "CAN'T", 'COULD', "COULDN'T", 'WILL', "WON'T", 'WOULD', "WOULDN'T",
+  'SHALL', 'SHOULD', "SHOULDN'T", 'MAY', 'MIGHT', 'MUST',
 ]);
+// HAVE and HAD invert too ("HAVE YOU SEEN IT", "HAVE YOU?"), but as main verbs
+// they take "YOU" as their object ("I HAVE YOU").
+const PERFECT = new Set(['HAVE', "HAVEN'T", 'HAD', "HADN'T"]);
+// AM and WAS never invert with "YOU": "IT WAS YOU" -> "IT WAS ME".
+const AUXILIARIES = new Set([...INVERTING, ...PERFECT, 'AM', 'WAS']);
+// An auxiliary right after one of these is a statement, not a question, so a
+// "YOU" after it is an object: "I HAVE YOU TO THANK", "I DID YOU A FAVOR".
+const SUBJECT_PRONOUNS = new Set(['I', 'WE', 'THEY', 'HE', 'SHE', 'IT']);
 const CLAUSE_STARTERS = new Set([
   'AND', 'BUT', 'OR', 'SO', 'IF', 'WHEN', 'BECAUSE', 'THAT', 'WHY', 'HOW',
   'WHAT', 'WHERE', 'WHO', 'THINK', 'KNOW', 'BELIEVE', 'FEEL', 'HOPE', 'WISH',
@@ -252,13 +264,17 @@ const CLAUSE_STARTERS = new Set([
  * @param {string} word - Uppercase word
  * @param {string} prev - Previous word in the clause ('' at clause start)
  * @param {string} next - Next word in the clause ('' at clause end)
+ * @param {string} [prev2] - Word before `prev` in the clause ('' if none)
  * @returns {string} Reflected word
  */
-function reflectWord(word, prev, next) {
+function reflectWord(word, prev, next, prev2 = '') {
   switch (word) {
     case 'YOU': {
-      const isSubject = next !== '' &&
-        (prev === '' || CLAUSE_STARTERS.has(prev) || AUXILIARIES.has(prev) || AUXILIARIES.has(next));
+      // A question: "ARE YOU", "HOW OLD ARE YOU", "HAVE YOU SEEN", "HAVE YOU?"
+      const question = !SUBJECT_PRONOUNS.has(prev2) && (INVERTING.has(prev) ||
+        (PERFECT.has(prev) && (next !== '' || prev2 === '' || CLAUSE_STARTERS.has(prev2))));
+      const isSubject = question || (next !== '' &&
+        (prev === '' || CLAUSE_STARTERS.has(prev) || AUXILIARIES.has(next)));
       return isSubject ? 'I' : 'ME';
     }
     case 'ARE':
@@ -273,28 +289,48 @@ function reflectWord(word, prev, next) {
 }
 
 /**
+ * Split uppercase text into words, each with the text before it.
+ *
+ * @param {string} text - Uppercase text
+ * @returns {{ tokens: { gap: string, word: string }[], tail: string }} Words,
+ *   and the text after the last one
+ */
+function tokenize(text) {
+  const tokens = [];
+  let end = 0;
+  for (const match of text.matchAll(/[A-Z0-9]+(?:'[A-Z]+)?/g)) {
+    tokens.push({ gap: text.slice(end, match.index), word: match[0] });
+    end = match.index + match[0].length;
+  }
+  return { tokens, tail: text.slice(end) };
+}
+
+/**
  * Swap first and second person pronouns in uppercase text in a single pass,
  * keeping punctuation and spacing intact.
  *
  * @param {string} text - Uppercase text
+ * @param {string} [before] - Text that comes before `text` in the sentence.
+ *   It is only context for the first words ("I LIKE" makes the "YOU" in
+ *   "YOU A LOT" an object) and is not returned.
  * @returns {string} Reflected text
  */
-export function reflectPronouns(text) {
-  const tokens = [];
-  const wordPattern = /[A-Z0-9]+(?:'[A-Z]+)?/g;
-  let end = 0;
-  let match;
-  while ((match = wordPattern.exec(text)) !== null) {
-    tokens.push({ gap: text.slice(end, match.index), word: match[0] });
-    end = match.index + match[0].length;
-  }
+export function reflectPronouns(text, before = '') {
+  const context = tokenize(before);
+  const own = tokenize(text);
+  const offset = context.tokens.length;
+  const words = [...context.tokens, ...own.tokens].map((token) => token.word);
+  const gaps = [...context.tokens, ...own.tokens].map((token, i) =>
+    (i === offset ? `${context.tail} ${token.gap}` : token.gap));
   // Punctuation between two words is a clause boundary for the context checks
-  const linked = (i) => i > 0 && i < tokens.length && !/[.,;:!?]/.test(tokens[i].gap);
-  return tokens.map(({ gap, word }, i) => {
-    const prev = linked(i) ? tokens[i - 1].word : '';
-    const next = linked(i + 1) ? tokens[i + 1].word : '';
-    return gap + reflectWord(word, prev, next);
-  }).join('') + text.slice(end);
+  const linked = (i) => i > 0 && i < words.length && !/[.,;:!?]/.test(gaps[i]);
+  return own.tokens.map(({ gap, word }, j) => {
+    const i = offset + j;
+    const prev = linked(i) ? words[i - 1] : '';
+    const prev2 = prev && linked(i - 1) ? words[i - 2] : '';
+    const next = linked(i + 1) ? words[i + 1] : '';
+    return gap + reflectWord(word, prev, next, prev2);
+  }).join('') + own.tail;
 }
 
 // Profanity filter
@@ -638,8 +674,9 @@ export class Chatbot {
     const iAmMatch = normalizedInput.match(/\bI (AM|FEEL|THINK|WANT|NEED|HAVE|LIKE|HATE)\s+(.+)/);
     if (iAmMatch) {
       const verb = iAmMatch[1];
-      // Echo the rest in the second person: "MY JOB" -> "YOUR JOB"
-      const rest = reflectPronouns(iAmMatch[2].replace(/[.?!]$/, ''));
+      // Echo the rest in the second person: "MY JOB" -> "YOUR JOB". The
+      // verb before it is context: "I LIKE YOU A LOT" -> "ME A LOT"
+      const rest = reflectPronouns(iAmMatch[2].replace(/[.?!]$/, ''), `I ${verb}`);
       // "I AM X" → "WHY ARE YOU X?" (not "WHY DO YOU AM X?")
       if (verb === 'AM') {
         return `WHY ARE YOU ${rest}?`;
