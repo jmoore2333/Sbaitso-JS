@@ -51,7 +51,8 @@ the reference; section numbers below point into it.
 
 - [x] js-dos pinned to 8.5.4 on jsDelivr, with Subresource Integrity
 - [x] Replies are spoken line by line: the app waits until each line has been
-  spoken before typing the next
+  spoken before typing the next. It listens to the emulator's audio output
+  to tell when a line ends, and falls back to a generous time estimate
 - [x] Keys typed by the user never reach DOSBox (key guard)
 - [x] SPKLOOP has no EXIT command, so spoken text can never end the speech
   loop
@@ -62,9 +63,10 @@ the reference; section numbers below point into it.
   `main`
 - [x] Security headers and an enforced Content-Security-Policy
   (`public/_headers`)
-- [x] Crisis safety net: a simple keyword check runs before any reply; for
-  messages about suicide or self-harm the app steps out of character and
-  shows crisis resources (988 in the US, findahelpline.com elsewhere)
+- [x] Crisis safety net: a simple keyword check runs before any reply and on
+  the name typed at the first prompt; for messages about suicide or
+  self-harm the app steps out of character, shows crisis resources (988 in
+  the US, findahelpline.com anywhere) and reads one line aloud
 - [x] Page footer: unofficial fan recreation, not affiliated with or endorsed
   by Creative Technology Ltd., not a therapist, crisis resources, source link
 - [x] `SAY PARITY` and the profanity meltdown show the full PARITY ERR
@@ -87,8 +89,10 @@ the reference; section numbers below point into it.
 
 ## Notes for Developers
 
-- The chatbot logic is in `src/chatbot/index.js`
-- TTS integration is in `src/tts/jsdos-tts.js`
+- The chatbot logic is in `src/chatbot/index.js`, the crisis keyword check
+  in `src/chatbot/safety.js`
+- TTS integration is in `src/tts/jsdos-tts.js`; `src/tts/audio-activity.js`
+  hears when SBTALKER stops speaking
 - The SPKLOOP bridge source is in `dos-bundle/custom/SPKLOOP.ASM`
 - Behavior documentation is in `docs/research/`
 - Maintainer notes (architecture, bundle, deploy, testing) are in

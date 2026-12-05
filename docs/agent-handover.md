@@ -25,6 +25,8 @@ SPKLOOP.COM (dos-bundle/custom/SPKLOOP.ASM)
 SBTALKER.EXE + BLASTER.DRV (user-supplied) on an emulated Sound Blaster 16
    v
 js-dos audio (an AudioWorklet in js-dos's own AudioContext) -> speakers
+   | src/tts/audio-activity.js also feeds this output into an AnalyserNode,
+   | so jsdos-tts.js hears when SBTALKER has finished a line
 ```
 
 - `src/chatbot/index.js` holds the replies and commands. Its behavior follows
@@ -32,9 +34,17 @@ js-dos audio (an AudioWorklet in js-dos's own AudioContext) -> speakers
   where the owner decided otherwise: the crisis safety net (a simple keyword
   check that runs before any reply and shows crisis resources) has no
   counterpart in the original.
+- `src/chatbot/safety.js` is that safety net: `isCrisisMessage()`, a narrow
+  list of self-harm phrasings pinned by the corpus in `test/safety.test.js`
+  (its header comment lists the deliberate matches and misses), the
+  message's lines and links, and the one line SBTALKER speaks.
+  `Chatbot.respond()` checks every input with it before anything else, and
+  the UI also checks the name typed at the first prompt.
 - `src/ui/index.js` is the DOS-style terminal. It speaks a reply one line at
-  a time. Its key guard stops the user's own keys from reaching js-dos, which
-  would otherwise forward them to SPKLOOP.
+  a time; a PARITY ERR cascade is shown in full but speaks only "PARITY". It
+  builds the crisis message from text nodes and links, never HTML. Its key
+  guard stops the user's own keys from reaching js-dos, which would
+  otherwise forward them to SPKLOOP.
 - `src/tts/jsdos-tts.js` boots a hidden DOSBox and types text into SPKLOOP.
   Text reaches DOS only through `ci.sendKeyEvent()`, using an explicit US key
   table. It never dispatches DOM keyboard events: js-dos unlocks its audio on
@@ -43,6 +53,13 @@ js-dos audio (an AudioWorklet in js-dos's own AudioContext) -> speakers
 - `src/tts/jsdos-config.js` pins the js-dos version, its `pathPrefix` and
   the bundle URL. The version must match the `js-dos.js`/`js-dos.css` tags
   (with SRI hashes) in `index.html`; `test/jsdos-version.test.js` checks this.
+- `src/tts/audio-activity.js` is how the page hears the emulator. js-dos
+  8.5.4 reports no sound events (`ci.soundFrequency()` is 0, so
+  `onSoundPush` never fires) and posts its samples straight into an
+  AudioWorklet. Before js-dos starts, `installAudioTap()` swaps the global
+  `AudioWorkletNode` for a subclass that also connects js-dos's
+  `jsdos-audio` node to an AnalyserNode, through a muted gain. js-dos's own
+  path to the speakers is unchanged.
 - `src/tts/index.js` falls back to a rough JavaScript formant synthesizer
   (`parser.js`, `phonemes.js`, `rules.js`, `synthesizer.js`) if js-dos fails
   to start. It is not the authentic voice.
@@ -75,15 +92,39 @@ commit both files, and rebuild the bundle.
 SPKLOOP's speak call is synchronous: while SBTALKER talks, nothing reads the
 keyboard. Keys typed during that time pile up in the BIOS keyboard buffer
 (15 keys) and the rest are lost; on the DOS screen they show up as merged or
-garbled lines. So the TTS layer waits until each line has been spoken before
-it types the next. See `src/tts/jsdos-tts.js` for how it decides a line is
-done.
+garbled lines. So the TTS layer types a line, waits until SBTALKER has
+finished it, and only then types the next; the chat input unlocks after the
+last line.
 
-Also in that file: `speak()` calls run strictly one after another. Long lines
-are split (`MAX_LINE_CHARS`, below the 253 characters SPKLOOP's DOS input
-buffer holds), and a reply's total length is capped (`MAX_SPOKEN_CHARS`).
-Nothing is typed while the tab is hidden, because js-dos pauses the emulator
-then.
+`waitForSpeechEnd()` in `src/tts/jsdos-tts.js` decides when a line is done:
+
+- Closed loop, when the audio tap works and its AudioContext is running:
+  once speech has started (level 0.01 or more), the line ends after unbroken
+  quiet (below 0.001) of 750 ms, or longer for a line with a long run of
+  punctuation, which SBTALKER pauses on (`longestPauseMs()`). Quiet counts
+  only while the tab is visible and the AudioContext runs, and starts afresh
+  when the tab comes back.
+- `estimateSpeechDuration()` is an open-loop estimate that errs long on
+  purpose. It caps every wait, and it is the fallback when there is no tap,
+  when the AudioContext is not running yet (a keyboard-only start before the
+  first key), or when no speech starts within 2 s. It must never run short:
+  the tests pin the cases that once did (long runs of dots, a spelled-out W).
+- The thresholds were measured on js-dos 8.5.4, whose output is exactly
+  silent between lines; the comments next to the constants give the
+  numbers. Measure again before changing the js-dos version. The loop cannot
+  tell a stalled emulator from silence: on a very slow device, a stall of
+  750 ms or more in mid-line would end the line early.
+
+Plain keys are typed with an 8 ms hold and an 8 ms gap; Shift and Enter get
+extra settle time. On the real bundle, 5/5 and 8/8 typed every character
+intact, and 8/8 stayed intact with the CPU throttled 4x and with a second
+emulator speaking, so 8/8 keeps one step of margin.
+
+Also in `jsdos-tts.js`: `speak()` calls run strictly one after another.
+Long lines are split (`MAX_LINE_CHARS`, below the 253 characters SPKLOOP's
+DOS input buffer holds), and a reply's total length is capped
+(`MAX_SPOKEN_CHARS`). Nothing is typed while the tab is hidden, because
+js-dos pauses the emulator then.
 
 ## Deploying
 

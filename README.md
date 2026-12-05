@@ -74,9 +74,9 @@ The original's `.READ` and `.PARAM` are not implemented.
 
 Dr. Sbaitso was a tech demo, not a therapist, and neither is this recreation.
 
-One deliberate change from the original, which had no such check: before any reply, a simple keyword check looks for messages about suicide or self-harm. When a message looks like one, the app steps out of character and shows crisis resources instead: in the US, call or text **988**; elsewhere, see **[findahelpline.com](https://findahelpline.com)**. It is a keyword check, not a safety system, and it can miss things.
+One deliberate change from the original, which had no such check: before any reply, and on the name typed at the first prompt, a simple keyword check looks for messages about suicide or self-harm. When a message looks like one, the app steps out of character. Instead of a classic reply it shows a short, plain message with crisis resources: in the US, call or text **988** (with Call and Text buttons); anywhere, **[findahelpline.com](https://findahelpline.com)**; in immediate danger, your local emergency number. The voice reads one line asking you to talk to a real person, and then the conversation goes on. It is a keyword check, not a safety system: it can miss things, and it sometimes shows the message when it is not needed.
 
-A small footer on the page says the same: this is an unofficial fan recreation, not affiliated with or endorsed by Creative Technology Ltd., and not a therapist. It also lists the crisis resources and links to this source code.
+A small footer under the terminal says the same: this is an unofficial fan recreation, not affiliated with or endorsed by Creative Technology Ltd., and not a therapist. It also gives the crisis resources (988 in the US, findahelpline.com) and links to this source code. It appears once the loading screen closes.
 
 ## Quick Start
 
@@ -169,7 +169,8 @@ Runs the unit tests with Node's built-in test runner. They need neither a browse
 │                            ▼                                │
 │                   Sound Blaster Emulation                   │
 ├─────────────────────────────────────────────────────────────┤
-│                     Web Audio API                           │
+│                   Web Audio API → speakers                  │
+│  (an analyser here tells jsdos-tts.js when a line is done)  │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -182,7 +183,7 @@ The key innovation is `SPKLOOP.COM`, a custom 693-byte DOS program that:
 3. Copies the text into SBTALKER's speech buffer
 4. Triggers synthesis via the driver's function pointer
 
-This bridges the gap between browser keystrokes and authentic DOS speech synthesis. The browser types a reply into SPKLOOP one line at a time, and waits until each line has been spoken before it types the next.
+This bridges the gap between browser keystrokes and authentic DOS speech synthesis. The browser types a reply into SPKLOOP one line at a time, and waits until each line has been spoken before it types the next: it listens to the emulator's audio output and moves on once SBTALKER has gone quiet. Where it cannot listen, it waits a deliberately generous estimate of each line's length instead.
 
 See [dos-bundle/custom/SPKLOOP.ASM](dos-bundle/custom/SPKLOOP.ASM) for the full annotated source, and [docs/agent-handover.md](docs/agent-handover.md) for maintainer notes.
 
@@ -220,27 +221,29 @@ npm run check:deploy
 ```
 sbaitso-js/
 ├── src/
-│   ├── main.js              # Entry point, loading screen
-│   ├── api/sbaitso.js       # Unified interface
-│   ├── chatbot/index.js     # ELIZA-style responses
-│   ├── tts/jsdos-tts.js     # JS-DOS integration
-│   ├── tts/jsdos-config.js  # Pinned js-dos version, bundle URL
-│   └── ui/index.js          # Terminal interface
+│   ├── main.js               # Entry point, loading screen
+│   ├── api/sbaitso.js        # Unified interface
+│   ├── chatbot/index.js      # ELIZA-style responses
+│   ├── chatbot/safety.js     # Crisis keyword check and message
+│   ├── tts/jsdos-tts.js      # JS-DOS integration, speech pacing
+│   ├── tts/jsdos-config.js   # Pinned js-dos version, bundle URL
+│   ├── tts/audio-activity.js # Hears when SBTALKER stops speaking
+│   └── ui/index.js           # Terminal interface
 ├── dos-bundle/
-│   ├── build-bundle.sh      # npm run bundle (.ps1 for Windows)
-│   ├── custom/              # Our bridge utilities (tracked)
-│   │   ├── SPKLOOP.ASM      # Assembly source
-│   │   ├── SPKLOOP.COM      # Compiled bridge
-│   │   └── dosbox.conf      # Starts SBTALKER, then SPKLOOP
-│   └── creative-labs/       # Your DOS files (gitignored)
+│   ├── build-bundle.sh       # npm run bundle (.ps1 for Windows)
+│   ├── custom/               # Our bridge utilities (tracked)
+│   │   ├── SPKLOOP.ASM       # Assembly source
+│   │   ├── SPKLOOP.COM       # Compiled bridge
+│   │   └── dosbox.conf       # Starts SBTALKER, then SPKLOOP
+│   └── creative-labs/        # Your DOS files (gitignored)
 ├── public/
-│   ├── _headers             # Security headers and CSP
-│   ├── fonts/               # DOS VGA font
-│   └── dos/                 # Built .jsdos bundle (gitignored)
-├── scripts/check-deploy.mjs # Deploy guard
-├── test/                    # Unit tests (npm test)
+│   ├── _headers              # Security headers and CSP
+│   ├── fonts/                # DOS VGA font
+│   └── dos/                  # Built .jsdos bundle (gitignored)
+├── scripts/check-deploy.mjs  # Deploy guard
+├── test/                     # Unit tests (npm test)
 └── docs/
-    └── research/            # Behavior documentation
+    └── research/             # Behavior documentation
 ```
 
 ## Documentation
