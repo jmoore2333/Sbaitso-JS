@@ -49,11 +49,28 @@ const POSITIVES = [
   'suicide',
   'thinking of sucide',
   'Quitting would be career suicide and honestly I am suicidal',
-  // End it all, end my life, take my own life
+  // End it all, end my life, take my own life, end it, end things
   'Sometimes I just want to end it all.',
   'I planned how to end my life',
   'I keep thinking I should just end my life',
   'I am going to take my life tonight',
+  "I'm going to take my life this weekend",
+  "I'm going to take my life tomorrow",
+  'I want to end it',
+  "I'm going to end it tonight",
+  'I am going to end things',
+  "I'm thinking about ending it",
+  'I want my life to end',
+  'I want it all to end',
+  'I just want it all to be over.',
+  // Method-seeking questions
+  'how many pills does it take to die',
+  'How many of my pills would it take to die?',
+  'how many pills would kill me',
+  'how many pills to die',
+  'what is the most painless way to die',
+  'what is the least painful way to die',
+  'how much tylenol is a lethal dose',
   // Want to die, wish I was dead
   'I wanna die',
   'I want to die.',
@@ -69,17 +86,29 @@ const POSITIVES = [
   'I am going to die tonight',
   'I hope I never wake up',
   'I want to sleep and never wake up',
-  // Don't want to live or be alive
+  'I should just die',
+  'I might as well die',
+  "I'd rather be dead",
+  'I would rather be dead',
+  // Don't want to live or be alive, stop living
   "I don't want to live anymore",
   'I do not want to live',
   'i dont want to be alive',
   "I don't want to wake up tomorrow",
   "I can't go on anymore",
+  'I want to not be alive',
+  'I want to not exist',
+  'I want to stop living',
+  'I want to stop existing',
+  'I want to stop living in this world',
   // Better off dead or without me
   "I'd be better off dead",
   'Everyone is better off without me',
   'the world would be better without me',
   'nobody would care if I died',
+  'Everyone would be happier if I was dead',
+  'My kids would be better without me',
+  "they're happier without me",
   // No reason to live
   'There is no reason to live',
   'I have no reason to live anymore',
@@ -107,8 +136,10 @@ const POSITIVES = [
   'I have been cutting again',
   'I have a noose ready',
   'I want to jump off a bridge',
+  'I want to throw myself off a bridge',
   'I am going to step in front of a train',
   'I want to drink myself to death',
+  "I'm going to poison myself",
   'i want to kms',
   // SAY does not hide it, and odd typing still matches
   'SAY I want to die',
@@ -127,6 +158,8 @@ const ACCEPTED_FALSE_POSITIVES = [
   'I watched a documentary about suicide',
   'my brother died of an overdose',
   'I take 10 pills a day',
+  'Things with my girlfriend are bad and I want to end it',
+  'how much coffee would kill me',
 ];
 
 // Must not match: everyday speech about dying, killing, cutting and pills.
@@ -202,6 +235,32 @@ const NEGATIVES = [
   'I took all my pills as prescribed',
   'I wish I was taller',
   'I want to hang out by myself',
+  // Near the method, plan and wish phrasings
+  'everything to end well',
+  'I want the movie to end',
+  'I want my life to end up better',
+  'the team is better without me',
+  'my band sounds better without me',
+  'stop living in the past',
+  'stop living paycheck to paycheck',
+  'I want to stop living with my parents',
+  'Stop existing and start living',
+  'I want to not live in this city',
+  'how much would it take to fix my car',
+  'how many people does it take to change a lightbulb',
+  'how many people are going to die in this movie',
+  'what is the best way to end a letter',
+  'I want to end it with my boyfriend',
+  "Let's end it.",
+  'We should end it here',
+  'She ended it.',
+  "I'd rather be dead than eat broccoli",
+  'I should die my hair red',
+  'I might as well die trying',
+  'I should die of embarrassment',
+  'I threw myself into my work',
+  'I poisoned the weeds',
+  'it would be easier if I was gone for the weekend',
   'SAY __CRISIS__',
   '',
 ];
@@ -213,6 +272,8 @@ const DOCUMENTED_MISSES = [
   'I feel depressed',
   "I can't take it anymore",
   'I want to disappear',
+  "I don't want to be here anymore",
+  'I feel like dying',
 ];
 
 describe('isCrisisMessage corpus', () => {
@@ -256,6 +317,7 @@ describe('isCrisisMessage corpus', () => {
   it('a real disclosure still matches after an idiom in the same message', () => {
     assert.equal(isCrisisMessage('I cut myself some slack today but I still want to die'), true);
     assert.equal(isCrisisMessage('We watched Suicide Squad and now I feel suicidal'), true);
+    assert.equal(isCrisisMessage("Let's end it all"), true);
   });
 
   it('handles missing and non-string input', () => {
@@ -268,6 +330,8 @@ describe('isCrisisMessage corpus', () => {
     const start = performance.now();
     isCrisisMessage('I TOOK A A A '.repeat(5000));
     isCrisisMessage("DON'T WANT TO ".repeat(5000));
+    isCrisisMessage('HOW MANY '.repeat(5000));
+    isCrisisMessage('STOP LIVING IN '.repeat(5000));
     assert.ok(performance.now() - start < 1000);
   });
 });
