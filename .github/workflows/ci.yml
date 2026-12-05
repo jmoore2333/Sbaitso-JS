@@ -1,0 +1,40 @@
+# Unit tests, a production build and a dependency audit.
+# The JS-DOS bundle contains Creative Labs binaries and is never committed
+# (public/dos/*.jsdos is gitignored), so the build runs without it. CI does
+# not deploy.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test, build and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: Build (without the proprietary JS-DOS bundle)
+        run: npm run build
+
+      - run: npm audit --audit-level=high
