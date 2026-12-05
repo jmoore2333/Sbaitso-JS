@@ -477,6 +477,22 @@ describe('estimateSpeechDuration', () => {
       assert.ok(estimateSpeechDuration(line) >= ms + 200, `${line}: ${estimateSpeechDuration(line)} < ${ms}`);
     }
   });
+
+  it('covers letters SBTALKER spells out, W at ~600 ms each', () => {
+    // [line, measured ms from Enter to end of audio]
+    const measured = [
+      ['W W W W W W W W', 5083],
+      ['Q R S T U V W X Y Z', 2445],
+      ['B C D F G H J K L M N P Q R S T V W X Z', 4299],
+      ['A B C D E F G H I J K L M N O P Q R S T U V W X Y Z', 5026],
+      ['HTTP WWW FBI CIA NBC BBC', 1213],
+    ];
+    for (const [line, ms] of measured) {
+      assert.ok(estimateSpeechDuration(line) >= ms + 200, `${line}: ${estimateSpeechDuration(line)} < ${ms}`);
+    }
+    // Only a W standing alone is spelled: 'WWW' took 381 ms
+    assert.equal(estimateSpeechDuration('WWW X'), estimateSpeechDuration('ABC X'));
+  });
 });
 
 describe('longestPauseMs', () => {

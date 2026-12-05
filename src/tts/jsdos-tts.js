@@ -69,6 +69,7 @@ const MS_PER_DIGIT = 600;
 const MS_PER_COMMA = 250;
 const MS_PER_ELLIPSIS = 400;
 const MS_PER_EXTRA_DOT = 50;
+const MS_PER_SPELLED_W = 500;
 const MIN_SPEECH_MS = 500;
 
 // Symbols SBTALKER reads aloud as words, with their cost (replaces
@@ -339,6 +340,10 @@ export function estimateSpeechDuration(text) {
   // A run of dots pauses ~130 ms per dot, more than the prose rate; past
   // the ellipsis allowance that adds up (20 dots: 2.5 s of silence).
   for (const run of s.match(/\.{4,}/g) || []) ms += (run.length - 3) * MS_PER_EXTRA_DOT;
+  // A W standing alone is spelled "double-u", ~600 ms ('W W W W W W W W':
+  // 5.1 s). Counted once a separator follows, so adding text never lowers
+  // the estimate.
+  ms += (s.match(/(?<![A-Z0-9])W(?=[^A-Z0-9])/gi) || []).length * MS_PER_SPELLED_W;
   return Math.max(MIN_SPEECH_MS, ms);
 }
 
