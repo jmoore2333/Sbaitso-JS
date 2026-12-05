@@ -13,6 +13,7 @@ export class Sbaitso {
     this.tts = null;
     this.chatbot = null;
     this.initialized = false;
+    this.isShutdown = false;
   }
 
   async init() {
@@ -44,12 +45,37 @@ export class Sbaitso {
   /**
    * Speak text without chatbot processing
    * @param {string} text - Text to speak
+   * @param {Object} [options] - Passed through to the TTS engine
+   * @param {boolean} [options.continuation] - More lines of the same reply follow
    * @returns {Promise<AudioBuffer>}
    */
-  async speak(text) {
+  async speak(text, options = {}) {
     if (!this.initialized) {
       throw new Error('Sbaitso not initialized');
     }
-    return this.tts.speak(text);
+    return this.tts.speak(text, options);
+  }
+
+  /**
+   * Start over with a new patient (quit menu <N>ew patient): forget the
+   * conversation so far.
+   */
+  resetConversation() {
+    if (this.chatbot) {
+      this.chatbot.reset();
+    }
+  }
+
+  /**
+   * End the session (quit menu <Q>uit / .QUIT): stop the TTS engine so the
+   * hidden DOSBox no longer burns CPU. Further speak() calls are rejected.
+   * @returns {Promise<void>}
+   */
+  async shutdown() {
+    if (this.isShutdown) return;
+    this.isShutdown = true;
+    this.initialized = false;
+    console.log('[Sbaitso] Shutting down TTS engine');
+    await this.tts?.shutdown?.();
   }
 }

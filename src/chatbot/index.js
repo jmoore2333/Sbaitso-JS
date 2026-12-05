@@ -206,18 +206,96 @@ const PATTERNS = {
   ],
 };
 
-// Pronoun substitutions for reflecting user input
-const PRONOUN_SWAPS = [
-  [/\bARE\b/g, 'AM'],
-  [/\bWERE\b/g, 'WAS'],
-  [/\bYOU\b/g, 'I'],
-  [/\bYOUR\b/g, 'MY'],
-  [/\bI'VE\b/g, "YOU'VE"],
-  [/\bI'M\b/g, "YOU'RE"],
-  [/\bME\b/g, 'YOU'],
-  [/\bMINE\b/g, 'YOURS'],
-  [/\bMYSELF\b/g, 'YOURSELF'],
-];
+// Pronoun reflection (first <-> second person) for echoing the patient's words.
+// The original answers in the second person: "I LOVE MY HUSBAND" ->
+// "ARE YOU HAPPY WHEN YOU LOVE YOUR HUSBAND", "BECAUSE I AM LONELY" ->
+// "YOU ARE LONELY , SO WHAT?" (docs/research/validation-keywords.md) and
+// "MY MOTHER IS MEAN" -> "HOW OLD IS YOUR MOTHER?" (keyword-triggers.md).
+// Applied one token at a time, so a word is swapped at most once.
+const REFLECTIONS = {
+  I: 'YOU',
+  ME: 'YOU',
+  MY: 'YOUR',
+  MINE: 'YOURS',
+  MYSELF: 'YOURSELF',
+  AM: 'ARE',
+  "I'M": "YOU'RE",
+  "I'VE": "YOU'VE",
+  "I'LL": "YOU'LL",
+  "I'D": "YOU'D",
+  YOUR: 'MY',
+  YOURS: 'MINE',
+  YOURSELF: 'MYSELF',
+  "YOU'RE": "I'M",
+  "YOU'VE": "I'VE",
+  "YOU'LL": "I'LL",
+  "YOU'D": "I'D",
+};
+
+// Context for "YOU": a subject ("YOU ARE", "DO YOU", "THINK YOU") becomes "I",
+// an object ("I LOVE YOU", "ANGRY AT YOU") becomes "ME".
+const AUXILIARIES = new Set([
+  'AM', 'ARE', 'WAS', 'WERE', 'DO', 'DID', "DON'T", "DIDN'T", 'CAN', "CAN'T",
+  'COULD', 'WILL', "WON'T", 'WOULD', 'SHALL', 'SHOULD', 'MAY', 'MIGHT', 'MUST',
+  'HAVE', 'HAD',
+]);
+const CLAUSE_STARTERS = new Set([
+  'AND', 'BUT', 'OR', 'SO', 'IF', 'WHEN', 'BECAUSE', 'THAT', 'WHY', 'HOW',
+  'WHAT', 'WHERE', 'WHO', 'THINK', 'KNOW', 'BELIEVE', 'FEEL', 'HOPE', 'WISH',
+  'GUESS',
+]);
+
+/**
+ * Reflect a single word, using its neighbours (within the same clause) to
+ * pick verb agreement and the subject/object form of "YOU".
+ *
+ * @param {string} word - Uppercase word
+ * @param {string} prev - Previous word in the clause ('' at clause start)
+ * @param {string} next - Next word in the clause ('' at clause end)
+ * @returns {string} Reflected word
+ */
+function reflectWord(word, prev, next) {
+  switch (word) {
+    case 'YOU': {
+      const isSubject = next !== '' &&
+        (prev === '' || CLAUSE_STARTERS.has(prev) || AUXILIARIES.has(prev) || AUXILIARIES.has(next));
+      return isSubject ? 'I' : 'ME';
+    }
+    case 'ARE':
+      return prev === 'YOU' || next === 'YOU' ? 'AM' : word;
+    case 'WERE':
+      return prev === 'YOU' || next === 'YOU' ? 'WAS' : word;
+    case 'WAS':
+      return prev === 'I' || next === 'I' ? 'WERE' : word;
+    default:
+      return REFLECTIONS[word] || word;
+  }
+}
+
+/**
+ * Swap first and second person pronouns in uppercase text in a single pass,
+ * keeping punctuation and spacing intact.
+ *
+ * @param {string} text - Uppercase text
+ * @returns {string} Reflected text
+ */
+export function reflectPronouns(text) {
+  const tokens = [];
+  const wordPattern = /[A-Z0-9]+(?:'[A-Z]+)?/g;
+  let end = 0;
+  let match;
+  while ((match = wordPattern.exec(text)) !== null) {
+    tokens.push({ gap: text.slice(end, match.index), word: match[0] });
+    end = match.index + match[0].length;
+  }
+  // Punctuation between two words is a clause boundary for the context checks
+  const linked = (i) => i > 0 && i < tokens.length && !/[.,;:!?]/.test(tokens[i].gap);
+  return tokens.map(({ gap, word }, i) => {
+    const prev = linked(i) ? tokens[i - 1].word : '';
+    const next = linked(i + 1) ? tokens[i + 1].word : '';
+    return gap + reflectWord(word, prev, next);
+  }).join('') + text.slice(end);
+}
 
 // Profanity filter
 const PROFANITY_LIST = [
@@ -305,6 +383,19 @@ const PROFANITY_RESPONSES = {
   ],
 };
 
+const DEFAULT_NAME = 'USER';
+const QUIT_MENU = '<C>ontinue  <N>ew patient  <Q>uit  .....';
+
+/**
+ * Whether a response is a control signal for the UI (e.g. '__QUIT__')
+ *
+ * @param {string} response - Chatbot response
+ * @returns {boolean} True for signals such as '__COLOR_3__'
+ */
+export function isSignal(response) {
+  return /^__[A-Z0-9_]+__$/.test(response);
+}
+
 /**
  * Dr. Sbaitso Chatbot
  */
@@ -316,13 +407,25 @@ export class Chatbot {
    * @param {string} options.name - User's name (default: 'USER')
    */
   constructor(options = {}) {
-    this.name = options.name || 'USER';
-    this.lastInput = '';
-    this.conversationCount = 0;
     this.initialized = false;
-    this.profanityCount = 0;  // Tracks escalation toward meltdown
-    this.helpPage = -1;       // -1 = not in help, 0-2 = page index
-    this.inQuitMenu = false;  // True when showing quit menu
+    this.reset();
+    this.name = options.name || DEFAULT_NAME;
+  }
+
+  /**
+   * Forget the current patient, as the quit menu's <N>ew patient does
+   * (manifest 3.4): clears repetition memory, the profanity counter (and with
+   * it the escalation phase), HELP pager and quit menu state, the response
+   * kept for <R> replay, and the patient's name.
+   */
+  reset() {
+    this.name = DEFAULT_NAME;
+    this.lastInput = '';         // Repetition detection (manifest 8.2)
+    this.lastResponse = '';      // Replayed by <R> (manifest 5.1)
+    this.conversationCount = 0;
+    this.profanityCount = 0;     // Tracks escalation toward meltdown (manifest 7.4)
+    this.helpPage = -1;          // -1 = not in help, 0-2 = page index
+    this.inQuitMenu = false;     // True when showing quit menu
   }
 
   /**
@@ -366,9 +469,43 @@ export class Chatbot {
     this.conversationCount++;
 
     // Normalize input
-    const normalizedInput = input.trim().toUpperCase();
+    const normalizedInput = String(input ?? '').trim().toUpperCase();
 
-    // Validation checks
+    // <R> replays the last response ("Enter <R> to listen to the last
+    // response", HELP page 1; manifest 5.1). The replay itself is not stored,
+    // and an open HELP pager stays open so <M> still pages.
+    if (normalizedInput === 'R' && this.lastResponse && !this.inQuitMenu) {
+      return this.lastResponse;
+    }
+
+    const response = this.generateResponse(normalizedInput);
+
+    // Keep real answers for <R>: UI signals, the silent "continue" and the
+    // quit menu prompt are not responses worth replaying.
+    if (response && !isSignal(response) && !this.inQuitMenu) {
+      this.lastResponse = response;
+    }
+    return response;
+  }
+
+  /**
+   * Generate a response for normalized (trimmed, uppercase) input
+   *
+   * @param {string} normalizedInput - Normalized user input
+   * @returns {string} Chatbot response or UI signal
+   * @private
+   */
+  generateResponse(normalizedInput) {
+    // HELP pager: <M> shows the next page, any other input leaves it (manifest 5.1)
+    if (this.helpPage >= 0) {
+      if (normalizedInput === 'M' && this.helpPage < HELP_PAGES.length - 1) {
+        this.helpPage++;
+        return HELP_PAGES[this.helpPage];
+      }
+      this.helpPage = -1;
+    }
+
+    // Empty input (manifest 8.1)
     if (!normalizedInput) {
       return this.randomChoice(PATTERNS.validation.empty);
     }
@@ -402,17 +539,7 @@ export class Chatbot {
         return '__QUIT__';  // Signal UI to quit
       }
       // Still in quit menu, remind them
-      return '<C>ontinue  <N>ew patient  <Q>uit  .....';
-    }
-
-    // Handle HELP system navigation
-    if (this.helpPage >= 0) {
-      if (normalizedInput === 'M' && this.helpPage < 2) {
-        this.helpPage++;
-        return HELP_PAGES[this.helpPage];
-      }
-      // Any other input exits help
-      this.helpPage = -1;
+      return QUIT_MENU;
     }
 
     // HELP command
@@ -424,18 +551,24 @@ export class Chatbot {
     // QUIT command
     if (normalizedInput === 'QUIT') {
       this.inQuitMenu = true;
-      return '<C>ontinue  <N>ew patient  <Q>uit  .....';
+      return QUIT_MENU;
     }
 
     // GOODBYE command (personalized farewell + quit menu)
     if (normalizedInput === 'GOODBYE') {
       this.inQuitMenu = true;
-      return `GOOD BYE ${this.name}, AND HAVE A NICE DAY\n<C>ontinue  <N>ew patient  <Q>uit  .....`;
+      return `GOOD BYE ${this.name}, AND HAVE A NICE DAY\n${QUIT_MENU}`;
     }
 
     // Dot commands (start with .)
     if (normalizedInput.startsWith('.')) {
       return this.handleDotCommand(normalizedInput);
+    }
+
+    // Easter egg: a lone "A" (manifest 6.4). Must come before the too-short
+    // guard, which would otherwise swallow every single-letter input.
+    if (normalizedInput === 'A') {
+      return 'THE ANSWER IS ASHDKJHASDHGSAGHJADGAASDSAD';
     }
 
     if (normalizedInput.length < 3) {
@@ -454,10 +587,7 @@ export class Chatbot {
       return this.handleProfanity(normalizedInput);
     }
 
-    // Easter eggs (per research)
-    if (normalizedInput === 'A') {
-      return 'THE ANSWER IS ASHDKJHASDHGSAGHJADGAASDSAD';
-    }
+    // Easter egg (per research; manifest 6.4)
     if (normalizedInput.match(/\bWHERE\b/)) {
       return 'SOMEWHERE OVER THE RAINBOW';
     }
@@ -508,7 +638,8 @@ export class Chatbot {
     const iAmMatch = normalizedInput.match(/\bI (AM|FEEL|THINK|WANT|NEED|HAVE|LIKE|HATE)\s+(.+)/);
     if (iAmMatch) {
       const verb = iAmMatch[1];
-      const rest = iAmMatch[2].replace(/[.?!]$/, '');
+      // Echo the rest in the second person: "MY JOB" -> "YOUR JOB"
+      const rest = reflectPronouns(iAmMatch[2].replace(/[.?!]$/, ''));
       // "I AM X" → "WHY ARE YOU X?" (not "WHY DO YOU AM X?")
       if (verb === 'AM') {
         return `WHY ARE YOU ${rest}?`;
@@ -587,9 +718,10 @@ export class Chatbot {
    * @returns {string} Response or signal to UI
    */
   handleDotCommand(input) {
-    const parts = input.slice(1).split(/\s+/);
-    const cmd = parts[0];
-    const arg = parts[1];
+    const [, cmd = '', rest = ''] = input.match(/^\.(\S*)\s*(.*)$/) || [];
+    // Numeric arguments are exactly one digit: "c is a background color number
+    // from 0 - 7", "v is a digit from 0 - 9" (HELP page 1; manifest 4)
+    const arg = rest.trim();
 
     switch (cmd) {
       case 'QUIT':
@@ -600,9 +732,8 @@ export class Chatbot {
         }
         return 'USAGE: .WIDTH 40 or .WIDTH 80';
       case 'COLOR':
-        const color = parseInt(arg);
-        if (!isNaN(color) && color >= 0 && color <= 7) {
-          return `__COLOR_${color}__`;
+        if (/^[0-7]$/.test(arg)) {
+          return `__COLOR_${arg}__`;
         }
         return 'USAGE: .COLOR c (where c is 0-7)';
       case 'TONE':
@@ -611,21 +742,18 @@ export class Chatbot {
         }
         return 'USAGE: .TONE t (where t is 0 or 1)';
       case 'VOLUME':
-        const vol = parseInt(arg);
-        if (!isNaN(vol) && vol >= 0 && vol <= 9) {
-          return `VOLUME SET TO ${vol}`;
+        if (/^[0-9]$/.test(arg)) {
+          return `VOLUME SET TO ${arg}`;
         }
         return 'USAGE: .VOLUME v (where v is 0-9)';
       case 'PITCH':
-        const pitch = parseInt(arg);
-        if (!isNaN(pitch) && pitch >= 0 && pitch <= 9) {
-          return `PITCH SET TO ${pitch}`;
+        if (/^[0-9]$/.test(arg)) {
+          return `PITCH SET TO ${arg}`;
         }
         return 'USAGE: .PITCH p (where p is 0-9)';
       case 'SPEED':
-        const speed = parseInt(arg);
-        if (!isNaN(speed) && speed >= 0 && speed <= 9) {
-          return `SPEED SET TO ${speed}`;
+        if (/^[0-9]$/.test(arg)) {
+          return `SPEED SET TO ${arg}`;
         }
         return 'USAGE: .SPEED s (where s is 0-9)';
       case 'ECHO':
@@ -639,22 +767,15 @@ export class Chatbot {
   }
 
   /**
-   * Reflect pronouns in user input
+   * Reflect pronouns in user input (for echoing a question back)
    *
-   * @param {string} input - User input
-   * @returns {string} Reflected input or null
+   * @param {string} input - Normalized user input
+   * @returns {string|null} Reflected input without question marks, or null if
+   *   nothing is left to echo
    */
   reflectInput(input) {
-    let reflected = input;
-
-    for (const [pattern, replacement] of PRONOUN_SWAPS) {
-      reflected = reflected.replace(pattern, replacement);
-    }
-
-    // Remove question mark and clean up
-    reflected = reflected.replace(/\?/g, '').trim();
-
-    return reflected !== input ? reflected : null;
+    const reflected = reflectPronouns(input).replace(/\?/g, '').trim();
+    return reflected || null;
   }
 
   /**
