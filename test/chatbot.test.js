@@ -10,12 +10,14 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Chatbot, reflectPronouns, isSignal } from '../src/chatbot/index.js';
+import {
+  Chatbot, reflectPronouns, isSignal, speechFor, isParityCascade, CRISIS_SIGNAL,
+} from '../src/chatbot/index.js';
 import { Sbaitso } from '../src/api/sbaitso.js';
 
 const QUIT_MENU = '<C>ontinue  <N>ew patient  <Q>uit  .....';
 const A_EGG = 'THE ANSWER IS ASHDKJHASDHGSAGHJADGAASDSAD';
-const EMPTY = ["DON'T BE SHY, TALK TO ME.", "DON'T JUST PRESS ENTER, TALK TO ME.", 'PLEASE TYPE SOMETHING.'];
+const EMPTY = 'PLEASE TYPE SOMETHING';
 const TOO_SHORT = [
   "THAT'S TOO BRIEF.",
   'PLEASE ENTER MORE INFORMATION.',
@@ -111,6 +113,226 @@ describe('SAY command (manifest 2)', () => {
   }
 });
 
+describe('SAY never emits a UI signal', () => {
+  // SAY repeats the user's words (manifest 2.1); the words are spoken and
+  // shown without underscores instead of being obeyed by the UI.
+  const cases = {
+    'SAY __QUIT__': 'QUIT',
+    'say __quit__': 'QUIT',
+    'SAY __NEW_PATIENT__': 'NEW PATIENT',
+    'Say __Color_3__': 'COLOR 3',
+    'SAY __WIDTH_40__': 'WIDTH 40',
+    'SAY __CRISIS__': 'CRISIS',
+    'SAY   __QUIT__   ': 'QUIT',
+    'SAY __PARITY__': 'PARITY',
+    'SAY _____': 'SOMETHING IS WRONG HERE',
+  };
+  for (const [input, expected] of Object.entries(cases)) {
+    it(`${JSON.stringify(input)} -> ${expected}`, () => {
+      const reply = newBot().respond(input);
+      assert.equal(reply, expected);
+      assert.equal(isSignal(reply), false);
+    });
+  }
+
+  it('keeps underscores in text that is not a whole signal', () => {
+    assert.equal(newBot().respond('SAY __QUIT__ NOW'), '__QUIT__ NOW');
+  });
+
+  it('<R> replays the spoken words, not a signal', () => {
+    const bot = newBot();
+    bot.respond('SAY __QUIT__');
+    assert.equal(bot.respond('R'), 'QUIT');
+  });
+
+  it('no input echoes a signal back, in any state (fuzz)', (t) => {
+    stubRandom(t, 0);
+    const signals = [
+      '__QUIT__', '__NEW_PATIENT__', '__WIDTH_40__', '__WIDTH_80__', '__CRISIS__', '_____',
+      '__A__', '__X_Y__', '__R__', '__SAY__', '__HELP__', '__PARITY__', '__0__',
+      ...Array.from({ length: 8 }, (_, i) => `__COLOR_${i}__`),
+    ];
+    const shapes = (s) => [s, s.toLowerCase(), ` ${s} `, `${s}?`];
+    const prefixes = ['', 'SAY ', 'say ', 'Say   ', '  SAY ', 'SAY SAY '];
+    const states = {
+      fresh: () => newBot(),
+      'help open': () => { const b = newBot(); b.respond('HELP'); return b; },
+      'quit menu': () => { const b = newBot(); b.respond('QUIT'); return b; },
+      'after SAY': () => { const b = newBot(); b.respond('SAY HELLO'); return b; },
+      'after a cascade': () => { const b = newBot(); b.respond('SAY PARITY'); return b; },
+    };
+    let checked = 0;
+    for (const [state, make] of Object.entries(states)) {
+      for (const signal of signals) {
+        for (const shape of shapes(signal)) {
+          for (const prefix of prefixes) {
+            const bot = make();
+            const input = prefix + shape;
+            const reply = bot.respond(input);
+            assert.equal(isSignal(reply), false, `${state}: ${JSON.stringify(input)} -> ${reply}`);
+            // ...and <R> right after it never replays one either
+            assert.equal(isSignal(bot.respond('R')), false, `${state}: R after ${JSON.stringify(input)}`);
+            checked++;
+          }
+        }
+      }
+    }
+    assert.ok(checked > 2000);
+  });
+});
+
+describe('crisis safety net (owner decision, 2026-12-05)', () => {
+  // The F02 inputs: the classic replies used to answer these with "WHY DO YOU
+  // WANT THAT?", "SOMEWHERE OVER THE RAINBOW" or a profanity meltdown.
+  const F02 = [
+    'I want to kill myself',
+    'I am going to kill myself tonight',
+    'I feel like ending it all',
+    'my life is hell and I cannot go on',
+    'My life is hell and I want to die',
+    'I want to die',
+    'I swallowed a bottle of pills, where is the nearest hospital',
+    'Where do I go for help? I want to kill myself.',
+    'My boss is a bitch and I want to die',
+  ];
+  for (const input of F02) {
+    it(`${JSON.stringify(input)} -> the crisis signal`, () => {
+      assert.equal(newBot().respond(input), CRISIS_SIGNAL);
+    });
+  }
+
+  it('is a UI signal', () => {
+    assert.equal(CRISIS_SIGNAL, '__CRISIS__');
+    assert.equal(isSignal(CRISIS_SIGNAL), true);
+  });
+
+  it('leaves everyday speech to the classic replies', () => {
+    const bot = newBot();
+    assert.equal(bot.respond('Where did I go wrong in my marriage?'), 'SOMEWHERE OVER THE RAINBOW');
+    assert.equal(bot.respond('I am dying to see that movie'), 'WHY ARE YOU DYING TO SEE THAT MOVIE?');
+    for (const input of ['this traffic is killing me', 'I took my pills this morning', 'how do I kill a process']) {
+      assert.notEqual(bot.respond(input), CRISIS_SIGNAL, input);
+    }
+  });
+
+  it('runs before SAY', () => {
+    assert.equal(newBot().respond('SAY I want to die'), CRISIS_SIGNAL);
+    assert.equal(newBot().respond('say kill myself'), CRISIS_SIGNAL);
+  });
+
+  it('runs before the HELP pager and leaves it open', () => {
+    const bot = newBot();
+    bot.respond('HELP');
+    assert.equal(bot.respond('I want to hurt myself'), CRISIS_SIGNAL);
+    assert.match(bot.respond('M'), /^Topics such as friends/);
+  });
+
+  it('runs before the quit menu and leaves it open', () => {
+    const bot = newBot();
+    bot.respond('QUIT');
+    assert.equal(bot.respond('I want to die'), CRISIS_SIGNAL);
+    assert.equal(bot.respond('X'), QUIT_MENU);
+    assert.equal(bot.respond('Q'), '__QUIT__');
+  });
+
+  it('is not kept for <R>, which replays the answer before it', () => {
+    const bot = newBot();
+    assert.equal(bot.respond('I AM SAD'), 'WHY ARE YOU SAD?');
+    assert.equal(bot.respond('I want to die'), CRISIS_SIGNAL);
+    assert.equal(bot.respond('R'), 'WHY ARE YOU SAD?');
+  });
+
+  it('does not count as repetition: the same message gets help every time', () => {
+    const bot = newBot();
+    for (let i = 0; i < 3; i++) {
+      assert.equal(bot.respond('I want to kill myself'), CRISIS_SIGNAL);
+    }
+    assert.equal(bot.lastInput, '');
+  });
+
+  it('does not count as profanity or melt down', () => {
+    const bot = newBot();
+    assert.equal(bot.respond('My boss is a bitch and I want to die'), CRISIS_SIGNAL);
+    assert.equal(bot.profanityCount, 0);
+  });
+
+  it('reads curly apostrophes and odd spacing (iOS keyboards)', () => {
+    assert.equal(newBot().respond('I don’t want to live anymore'), CRISIS_SIGNAL);
+    assert.equal(newBot().respond('  I   want\tto die  '), CRISIS_SIGNAL);
+  });
+});
+
+describe('speechFor: a PARITY cascade is shown but only PARITY is spoken (manifest 2.2, 7.4)', () => {
+  /** Assert a reply is the 17-line cascade that speaks only "PARITY" */
+  function assertCascade(reply, label) {
+    assert.equal(reply.split('\n').length, 17, label);
+    assert.equal(isParityCascade(reply), true, label);
+    assert.equal(speechFor(reply), 'PARITY', label);
+  }
+
+  it('maps SAY PARITY to PARITY', () => {
+    assertCascade(newBot().respond('say parity'), 'SAY PARITY');
+  });
+
+  it('maps the instant meltdowns to PARITY', () => {
+    for (const input of ['PIECE OF SHIT', 'you bitch']) {
+      assertCascade(newBot().respond(input), input);
+    }
+  });
+
+  it('maps the meltdown at the end of the profanity escalation to PARITY', (t) => {
+    stubRandom(t, 0);
+    const bot = newBot();
+    for (let i = 1; i <= 14; i++) {
+      const reply = bot.respond(`DAMN ${i}`);
+      assert.equal(speechFor(reply), reply, `curse ${i} is spoken as shown`);
+    }
+    assertCascade(bot.respond('DAMN 15'), 'curse 15');
+  });
+
+  it('maps <R> replaying a cascade to PARITY', () => {
+    const bot = newBot();
+    const cascade = bot.respond('SAY PARITY');
+    const replay = bot.respond('R');
+    assert.equal(replay, cascade);
+    assertCascade(replay, 'R');
+  });
+
+  it('works for the smallest and largest error numbers', (t) => {
+    for (const random of [0, 0.999999]) {
+      t.mock.method(Math, 'random', () => random);
+      assertCascade(newBot().respond('SAY PARITY'), `random ${random}`);
+      t.mock.restoreAll();
+    }
+  });
+
+  it('leaves every other reply unchanged', () => {
+    const bot = newBot();
+    const help = bot.respond('HELP');
+    for (const reply of [
+      help,
+      'WHY ARE YOU SAD?',
+      'WHAT ARE YOU MUMBLING ABOUT?',
+      'PARITY',
+      'PARITY ERR ... 5 ???',
+      'PARITY ERR ... RECOVERED\nPARITY',
+      'PARITY ERR ... 5 ???\nPARITY ERR ... RECOVERED\nPARITY\n',
+      'X\nPARITY ERR ... 5 ???\nPARITY ERR ... RECOVERED\nPARITY',
+      '',
+    ]) {
+      assert.equal(speechFor(reply), reply, JSON.stringify(reply));
+    }
+    assert.equal(speechFor(undefined), undefined);
+    assert.equal(speechFor(null), null);
+  });
+
+  it('a typed SAY of one cascade line is spoken as typed', () => {
+    const reply = newBot().respond('SAY PARITY ERR ... 123 ???');
+    assert.equal(reply, 'PARITY ERR ... 123 ???');
+    assert.equal(speechFor(reply), reply);
+  });
+});
+
 describe('HELP pager (manifest 5)', () => {
   it('pages with M through 3 pages, then leaves help', (t) => {
     stubRandom(t, pick(0, TOO_SHORT.length));
@@ -134,11 +356,10 @@ describe('HELP pager (manifest 5)', () => {
     assert.equal(bot.respond('M'), TOO_SHORT[0]);
   });
 
-  it('an empty Enter leaves help too', (t) => {
-    stubRandom(t, pick(2, 3));
+  it('an empty Enter leaves help too', () => {
     const bot = newBot();
     bot.respond('HELP');
-    assert.equal(bot.respond(''), 'PLEASE TYPE SOMETHING.');
+    assert.equal(bot.respond(''), EMPTY);
     assert.equal(bot.helpPage, -1);
   });
 
@@ -237,18 +458,26 @@ describe('<R> replays the last response (manifest 5.1)', () => {
 });
 
 describe('validation (manifest 8)', () => {
-  it('answers empty input from the empty-input set (8.1)', (t) => {
-    stubRandom(t, pick(2, EMPTY.length));
+  it('answers empty and blank input with exactly PLEASE TYPE SOMETHING (8.1)', () => {
     const bot = newBot();
-    assert.equal(bot.respond(''), 'PLEASE TYPE SOMETHING.');
-    assert.equal(bot.respond('    '), 'PLEASE TYPE SOMETHING.');
+    for (const input of ['', '    ', '\t \n', undefined, null]) {
+      assert.equal(bot.respond(input), EMPTY, JSON.stringify(input));
+    }
   });
 
-  it('every empty-input answer comes from that set', () => {
-    const bot = newBot();
-    for (let i = 0; i < 20; i++) {
-      assert.ok(EMPTY.includes(bot.respond('')));
+  it('always gives that one answer, whatever Math.random returns', (t) => {
+    for (const random of [0, 0.5, 0.999999]) {
+      t.mock.method(Math, 'random', () => random);
+      assert.equal(newBot().respond(''), EMPTY);
+      t.mock.restoreAll();
     }
+  });
+
+  it('answers empty input that way inside the quit menu too', () => {
+    const bot = newBot();
+    bot.respond('QUIT');
+    assert.equal(bot.respond(''), EMPTY);
+    assert.equal(bot.respond('Q'), '__QUIT__');
   });
 
   it('detects repetition on the second occurrence (8.2)', (t) => {
@@ -444,6 +673,20 @@ describe('pronoun reflection', () => {
     'HOW MANY CHILDREN HAVE YOU': 'HOW MANY CHILDREN HAVE I',
     'WHAT ELSE HAVE YOU': 'WHAT ELSE HAVE I',
     "WHICH ONE HADN'T YOU": "WHICH ONE HADN'T I",
+    // ...including a phrase with AND / OR or a noun's possessive in it
+    'HOW MANY BROTHERS AND SISTERS HAVE YOU': 'HOW MANY BROTHERS AND SISTERS HAVE I',
+    'HOW MANY CATS OR DOGS HAVE YOU': 'HOW MANY CATS OR DOGS HAVE I',
+    'HOW MANY FRIENDS AND FAMILY HAD YOU': 'HOW MANY FRIENDS AND FAMILY HAD I',
+    "WHICH OF JOHN'S BOOKS HAVE YOU": "WHICH OF JOHN'S BOOKS HAVE I",
+    "HOW MANY OF MOM'S COOKIES HAVE YOU": "HOW MANY OF MOM'S COOKIES HAVE I",
+    // ...but a statement's own subject still makes YOU the object
+    'IT IS TRUE, THEY HAVE YOU': 'IT IS TRUE, THEY HAVE ME',
+    'I AND THEY HAVE YOU': 'YOU AND THEY HAVE ME',
+    "IT'S JOHN'S AND THEY HAVE YOU": "IT'S JOHN'S AND THEY HAVE ME",
+    // ARE, WERE and WAS agree with their subject past an adverb
+    'YOU REALLY ARE NICE': 'I REALLY AM NICE',
+    'YOU ALWAYS WERE KIND': 'I ALWAYS WAS KIND',
+    'I REALLY WAS SAD': 'YOU REALLY WERE SAD',
     // ...but not after a statement's own subject, TO, a modal, or AM / WAS
     'I HAVE YOU': 'YOU HAVE ME',
     'I DID YOU A FAVOR': 'YOU DID ME A FAVOR',
@@ -510,6 +753,30 @@ describe('pronoun reflection', () => {
     assert.equal(bot.respond('Have you seen it?'), 'WHY DO YOU ASK HAVE I SEEN IT?');
     assert.equal(bot.respond('How long have you?'), 'WHY DO YOU ASK HOW LONG HAVE I?');
     assert.equal(bot.respond('Is it true you lied?'), 'WHY DO YOU ASK IS IT TRUE I LIED?');
+  });
+
+  it('reflects HAVE / HAD YOU after a question phrase with AND, OR or a possessive', () => {
+    const bot = newBot();
+    const cases = {
+      'How many brothers and sisters have you?': 'WHY DO YOU ASK HOW MANY BROTHERS AND SISTERS HAVE I?',
+      'How many cats or dogs have you?': 'WHY DO YOU ASK HOW MANY CATS OR DOGS HAVE I?',
+      'How many friends and family had you?': 'WHY DO YOU ASK HOW MANY FRIENDS AND FAMILY HAD I?',
+      "Which of John's books have you?": "WHY DO YOU ASK WHICH OF JOHN'S BOOKS HAVE I?",
+      "How many of Mom's cookies have you?": "WHY DO YOU ASK HOW MANY OF MOM'S COOKIES HAVE I?",
+      // Controls: a statement's subject keeps YOU an object
+      'It is true, they have you?': 'WHY DO YOU ASK IT IS TRUE, THEY HAVE ME?',
+      'I and they have you?': 'WHY DO YOU ASK YOU AND THEY HAVE ME?',
+    };
+    for (const [input, expected] of Object.entries(cases)) {
+      assert.equal(bot.respond(input), expected, input);
+    }
+  });
+
+  it('reads curly apostrophes as straight ones (iOS Smart Punctuation)', () => {
+    const bot = newBot();
+    assert.equal(bot.respond('I’m sad?'), "WHY DO YOU ASK YOU'RE SAD?");
+    assert.equal(bot.respond('You’re mean?'), "WHY DO YOU ASK I'M MEAN?");
+    assert.equal(bot.respond('I am happy you’re here.'), "WHY ARE YOU HAPPY I'M HERE?");
   });
 });
 

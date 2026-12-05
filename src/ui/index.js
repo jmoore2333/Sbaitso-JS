@@ -7,9 +7,13 @@
  * - Greeting sequence
  * - Chat phase
  * - Width and color mode changes
+ * - The crisis message (src/chatbot/safety.js)
  *
  * @module ui
  */
+
+import { isParityCascade, isSignal, spokenText } from '../chatbot/index.js';
+import { CRISIS_LINES, CRISIS_SIGNAL, CRISIS_SPEECH, isCrisisMessage } from '../chatbot/safety.js';
 
 // UI States
 const STATE = {
@@ -24,6 +28,108 @@ const STATE = {
 const NAME_PROMPT = 'Please enter your name ...';
 const NAME_ERROR = 'ENTER ALPHABETS ONLY';
 const NAME_MAX_LENGTH = 30;
+
+// Pause after each line of a PARITY ERR cascade as it appears (about a
+// second for all 17 lines)
+const CASCADE_LINE_MS = 60;
+
+// Chatbot signals and the UI action each one triggers
+const SIGNAL_ACTIONS = [
+  [/^__WIDTH_(40|80)__$/, 'width'],
+  [/^__COLOR_([0-7])__$/, 'color'],
+  [/^__QUIT__$/, 'quit'],
+  [/^__NEW_PATIENT__$/, 'newPatient'],
+  [new RegExp(`^${CRISIS_SIGNAL}$`), 'crisis'],
+];
+
+/**
+ * @typedef {Object} ReplyPlan
+ * @property {?string} action - 'width', 'color', 'quit', 'newPatient',
+ *   'crisis', or null for a plain reply
+ * @property {?string} value - The width or color number, else null
+ * @property {string} display - Text to show ('' for none)
+ * @property {string} speech - Text to speak ('' for none)
+ */
+
+/**
+ * Decide what the UI does with a chatbot response. Signals print nothing;
+ * the crisis signal shows the crisis message and speaks CRISIS_SPEECH. A
+ * reply is shown in full and spoken as spokenText() says, so a PARITY
+ * cascade speaks only "PARITY" (manifest 2.2).
+ *
+ * @param {string} response - Chatbot response or UI signal
+ * @returns {ReplyPlan}
+ */
+export function planReply(response) {
+  const text = String(response ?? '');
+  for (const [pattern, action] of SIGNAL_ACTIONS) {
+    const match = text.match(pattern);
+    if (match) {
+      return { action, value: match[1] ?? null, display: '', speech: spokenText(text) };
+    }
+  }
+  // Any other signal is unknown: neither shown nor spoken, never leaked
+  if (isSignal(text)) {
+    return { action: null, value: null, display: '', speech: '' };
+  }
+  return { action: null, value: null, display: text, speech: spokenText(text) };
+}
+
+/**
+ * Pause after each displayed line of a reply: a PARITY cascade scrolls in
+ * line by line, anything else appears at once. No pause for users who ask
+ * for reduced motion.
+ *
+ * @param {string} reply - Reply text as displayed
+ * @param {Object} [options]
+ * @param {boolean} [options.reducedMotion=false] - prefers-reduced-motion
+ * @returns {number} Milliseconds to wait after each line (0 for none)
+ */
+export function lineDelay(reply, { reducedMotion = false } = {}) {
+  return isParityCascade(reply) && !reducedMotion ? CASCADE_LINE_MS : 0;
+}
+
+/**
+ * Build the crisis message as DOM nodes: text nodes and links, never HTML.
+ * Web links open in a new tab without access to this page.
+ *
+ * @param {Document} doc - Document that creates the nodes
+ * @param {ReadonlyArray<ReadonlyArray<string|{href: string, text: string, external?: boolean}>>} [lines]
+ *   Lines of text and links (default: CRISIS_LINES)
+ * @returns {HTMLElement} Block for the terminal output
+ */
+export function buildCrisisBlock(doc, lines = CRISIS_LINES) {
+  const block = doc.createElement('span');
+  block.setAttribute('class', 'crisis');
+  for (const parts of lines) {
+    const line = doc.createElement('span');
+    line.setAttribute('class', 'crisis-line');
+    for (const part of parts) {
+      if (typeof part === 'string') {
+        line.appendChild(doc.createTextNode(part));
+        continue;
+      }
+      const link = doc.createElement('a');
+      link.setAttribute('href', part.href);
+      if (part.external) {
+        link.setAttribute('target', '_blank');
+        link.setAttribute('rel', 'noopener noreferrer');
+      }
+      link.appendChild(doc.createTextNode(part.text));
+      line.appendChild(link);
+    }
+    block.appendChild(line);
+    // A line break in the text as well, for screen readers and copying; the
+    // block layout already puts each line on its own row
+    block.appendChild(doc.createTextNode('\n'));
+  }
+  return block;
+}
+
+/** @returns {boolean} The user asked for reduced motion */
+function prefersReducedMotion() {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 /**
  * Split a reply into the lines SBTALKER should speak, one TTS call per line,
@@ -163,39 +269,38 @@ export function initUI(sbaitso) {
     sbaitso.shutdown().catch((err) => console.error('Shutdown error:', err));
   }
 
-  // Handle special chatbot signals
-  function handleSignal(response) {
-    // Check for width signal
-    const widthMatch = response.match(/^__WIDTH_(40|80)__$/);
-    if (widthMatch) {
-      setWidthMode(widthMatch[1]);
-      return null; // Don't display this
+  // Act on a chatbot signal (see planReply); plain replies need nothing here
+  function handleSignal(plan) {
+    switch (plan.action) {
+      case 'width':
+        setWidthMode(plan.value);
+        break;
+      case 'color':
+        setBackgroundColor(plan.value);
+        break;
+      case 'quit':
+        quit();
+        break;
+      case 'newPatient':
+        // Forget the previous patient, then restart with a new name
+        sbaitso.resetConversation();
+        clearOutput();
+        startNameEntry().catch((err) => console.error('Name entry error:', err));
+        break;
+      case 'crisis':
+        showCrisisMessage();
+        break;
+      default:
+        break;
     }
+  }
 
-    // Check for color signal
-    const colorMatch = response.match(/^__COLOR_([0-7])__$/);
-    if (colorMatch) {
-      setBackgroundColor(colorMatch[1]);
-      return null; // Don't display this
-    }
-
-    // Check for quit signal
-    if (response === '__QUIT__') {
-      quit();
-      return null;
-    }
-
-    // Check for new patient signal
-    if (response === '__NEW_PATIENT__') {
-      // Forget the previous patient, then restart with a new name
-      sbaitso.resetConversation();
-      clearOutput();
-      startNameEntry().catch((err) => console.error('Name entry error:', err));
-      return null;
-    }
-
-    // Not a signal, return the response as-is
-    return response;
+  // Show the crisis message in the terminal output: the role=log live region
+  // announces it to screen readers, and it is scrolled into view
+  function showCrisisMessage() {
+    const block = buildCrisisBlock(document);
+    output.appendChild(block);
+    block.scrollIntoView?.({ block: 'nearest' });
   }
 
   // Greeting lines (matching original exactly)
@@ -351,7 +456,14 @@ export function initUI(sbaitso) {
       removeNameInput();
       appendText(typed + '\n');
 
-      if (/^[a-zA-Z]+$/.test(name)) {
+      if (isCrisisMessage(name)) {
+        // The crisis safety net comes before the name check too: someone
+        // may type it at the first prompt they see. Then ask for the name.
+        showCrisisMessage();
+        await speakAndWait(CRISIS_SPEECH);
+        appendText(NAME_PROMPT);
+        showNameInput();
+      } else if (/^[a-zA-Z]+$/.test(name)) {
         userName = name.toUpperCase();
         sbaitso.chatbot.setName(userName);
 
@@ -390,6 +502,20 @@ export function initUI(sbaitso) {
     showInput();
   }
 
+  // Display a reply with a 1-space indent, like the original. A PARITY
+  // cascade appears line by line (see lineDelay), at once in a hidden tab,
+  // whose timers the browser throttles.
+  async function showReply(reply) {
+    const delay = lineDelay(reply, { reducedMotion: prefersReducedMotion() });
+    for (const line of reply.split('\n')) {
+      appendText(' ' + line + '\n');
+      if (delay && !document.hidden) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    appendText('\n');
+  }
+
   // Handle chat input (empty input too: the chatbot answers it, manifest 8.1)
   async function handleChatInput(text) {
     if (isProcessing || state !== STATE.CHAT) {
@@ -402,21 +528,17 @@ export function initUI(sbaitso) {
       // Echo user input with yellow ">" prompt (matching original)
       appendUserInput(text);
 
-      // Get response, handling any special signals
-      const response = handleSignal(sbaitso.chatbot.getResponse(text));
-
-      // Signals and the quit menu's silent "continue" print nothing
-      if (response) {
-        // Display and speak response (with 1-space indent like original)
-        for (const line of response.split('\n')) {
-          appendText(' ' + line + '\n');
-        }
-        appendText('\n');
-
+      // Act on signals; they and the quit menu's silent "continue" print
+      // nothing. A PARITY cascade is shown in full but speaks only PARITY.
+      const plan = planReply(sbaitso.chatbot.getResponse(text));
+      handleSignal(plan);
+      if (plan.display) {
+        await showReply(plan.display);
         // Ensure text is visible before speaking starts
         scrollToBottom();
-
-        await speakAndWait(response);
+      }
+      if (plan.speech) {
+        await speakAndWait(plan.speech);
       }
     } catch (err) {
       console.error('Chat error:', err);
@@ -465,7 +587,12 @@ export function initUI(sbaitso) {
   const terminal = document.getElementById('terminal');
   const screen = document.getElementById('screen');
 
-  function focusCurrentInput() {
+  function focusCurrentInput(event) {
+    // A tap on a link (crisis message, footer) follows the link; focusing
+    // the input would pop up the on-screen keyboard under it
+    if (event?.target?.closest?.('a')) {
+      return;
+    }
     // Find the active input (either name input or chat input)
     const nameInput = document.getElementById('name-input');
     if (nameInput) {
