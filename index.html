@@ -23,6 +23,9 @@
       font-size: 16px;
       line-height: 1.2;
       min-height: 100vh;
+      /* Mobile: no taller than the screen with the browser bars shown, so
+         the footer is in view on first load */
+      min-height: 100svh;
       display: flex;
       justify-content: center;
       align-items: stretch;
@@ -179,6 +182,7 @@
       background-color: #0000AA;
       width: 720px;
       min-height: 100vh;
+      min-height: 100svh;
       padding: 16px 8px 8px 8px;
       display: flex;
       flex-direction: column;
@@ -271,6 +275,75 @@
 
     #terminal .user-input {
       color: #FFFF55;
+    }
+
+    /* Crisis message (src/chatbot/safety.js): plain text and links on their
+       own black background, readable on every .COLOR background */
+    #terminal .crisis {
+      display: block;
+      margin: 4px 0 8px;
+      padding: 6px 8px;
+      border: 3px double #FFFFFF;
+      background-color: #000000;
+      color: #FFFFFF;
+      white-space: normal;
+    }
+
+    #terminal .crisis-line {
+      display: block;
+    }
+
+    #terminal .crisis-line + .crisis-line {
+      margin-top: 6px;
+    }
+
+    /* Call and Text are tap-sized buttons */
+    #terminal .crisis a[href^="tel:"],
+    #terminal .crisis a[href^="sms:"] {
+      display: inline-block;
+      margin: 2px 0;
+      padding: 2px 8px;
+      border: 2px solid #FFFF55;
+      text-decoration: none;
+    }
+
+    /* Site footer, outside the DOS terminal (owner decision, 2026-12-05).
+       It sits in the page flow under the terminal, so it never covers the
+       terminal or the input. The loading and TAP TO START overlays hide it;
+       it shows as soon as they close. Its own black background keeps AA
+       contrast on every .COLOR background, and nothing in it moves. */
+    #site-footer {
+      flex: none;
+      margin-top: 8px;
+      padding: 6px 8px;
+      background-color: #000000;
+      color: #AAAAAA;
+      font-size: 16px;
+      line-height: 1.2;
+      text-align: center;
+    }
+
+    #site-footer p + p {
+      margin-top: 4px;
+    }
+
+    /* Phones: two lines fewer, more room for the conversation */
+    @media (max-width: 480px) {
+      #site-footer {
+        font-size: 14px;
+      }
+    }
+
+    #terminal .crisis a,
+    #site-footer a {
+      color: #FFFF55;
+      text-decoration: underline;
+    }
+
+    #terminal .crisis a:focus-visible,
+    #site-footer a:focus-visible {
+      outline: 2px solid #FFFFFF;
+      outline-offset: 2px;
     }
 
     /* Input area - inline with terminal */
@@ -412,6 +485,12 @@
     </div>
 
     <div id="terminal"><span id="output" role="log" aria-live="polite"></span><span id="input-container" class="input-line"><span class="prompt">&gt;</span><input type="text" id="input" autocomplete="off" maxlength="200" aria-label="Message to Dr. Sbaitso"><span class="cursor" aria-hidden="true"></span></span></div>
+
+    <footer id="site-footer">
+      <p>Unofficial fan recreation, not affiliated with or endorsed by Creative Technology Ltd.</p>
+      <p>Not a therapist. In crisis? Call or text 988 (US) or visit <a href="https://findahelpline.com" target="_blank" rel="noopener noreferrer">findahelpline.com</a></p>
+      <p><a href="https://github.com/jmoore2333/Sbaitso-JS" target="_blank" rel="noopener noreferrer">Source on GitHub</a></p>
+    </footer>
   </div>
 
   <!-- JS-DOS v8 for authentic SBTALKER TTS (pinned version + Subresource Integrity) -->

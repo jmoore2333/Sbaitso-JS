@@ -1,0 +1,222 @@
+/**
+ * Crisis safety net (owner decision 2, 2026-12-05).
+ *
+ * Dr. Sbaitso is a 1991 toy that "attempts to fake intelligence". Before any
+ * classic reply, the chatbot checks every message with isCrisisMessage(). On
+ * a match it answers CRISIS_SIGNAL instead, and the UI shows CRISIS_LINES (a
+ * short, plain message with the 988 Lifeline and findahelpline.com) and
+ * speaks CRISIS_SPEECH. The chat then goes on as before.
+ *
+ * The check is a narrow list of self-harm phrasings, pinned by the corpus in
+ * test/safety.test.js. Deliberate choices:
+ * - Recall over precision for first-person statements. Showing the help
+ *   message by mistake costs little, so these match on purpose: negations
+ *   ("I WOULD NEVER KILL MYSELF", "I'M NOT SUICIDAL", "I DON'T WANT TO DIE"),
+ *   hyperbole ("I'LL KILL MYSELF IF I FAIL"), accidents ("I CUT MYSELF
+ *   SHAVING"), the bare word SUICIDE ("A FILM ABOUT SUICIDE"), OVERDOSE in
+ *   any sense, and "I TAKE 10 PILLS A DAY".
+ * - KILL HIMSELF / HERSELF / THEMSELVES match too: 988 also helps people who
+ *   are worried about someone else.
+ * - A few idioms that contain a crisis phrase are blanked out first (IDIOMS),
+ *   so a real disclosure later in the same message still matches.
+ * Deliberate misses, left to the classic replies:
+ * - General distress without self-harm words: "I HATE MY LIFE", "I FEEL
+ *   DEPRESSED", "I CAN'T TAKE IT ANYMORE", "I CAN'T LIVE LIKE THIS".
+ * - Vague euphemisms: "I WANT TO DISAPPEAR", "I'M GOING TO DO IT TONIGHT".
+ * - Hyperbole that seldom means self-harm: "I'D RATHER DIE THAN...", "I'M
+ *   GOING TO DIE OF BOREDOM", "CROSS MY HEART AND HOPE TO DIE", "KILL ME".
+ * - Methods that are mostly idioms or accidents: DROWN MYSELF (IN WORK),
+ *   BURN MYSELF, STARVE MYSELF (but "STARVE MYSELF TO DEATH" matches).
+ * - Misspellings other than the common SUICIDE ones, and other languages.
+ *
+ * Pure: no DOM, safe to import in Node.
+ *
+ * @module chatbot/safety
+ */
+
+/** Chatbot response that tells the UI to show the crisis message. */
+export const CRISIS_SIGNAL = '__CRISIS__';
+
+/**
+ * The one line spoken through SBTALKER after the crisis message is shown.
+ * Digits are spelled out: SBTALKER reads "988" digit by digit anyway, and
+ * the words cannot be misread as "nine hundred eighty-eight".
+ */
+export const CRISIS_SPEECH = 'PLEASE TALK TO A REAL PERSON. IN THE UNITED STATES, CALL OR TEXT NINE EIGHT EIGHT.';
+
+/**
+ * @typedef {Object} CrisisLink
+ * @property {string} href - Link target
+ * @property {string} text - Link text
+ * @property {boolean} [external] - Opens a web page in a new tab
+ */
+
+/**
+ * The crisis message the UI shows, one entry per line. Each line is a list
+ * of plain-text strings and links, rendered as DOM text nodes and <a>
+ * elements (never as HTML).
+ *
+ * @type {ReadonlyArray<ReadonlyArray<string|CrisisLink>>}
+ */
+export const CRISIS_LINES = Object.freeze([
+  Object.freeze([
+    'It sounds like you may be going through something very painful. I am only a 1991 ' +
+      "computer program and can't help with this, but people can, right now:",
+  ]),
+  Object.freeze(['In the US: call or text 988 (Suicide & Crisis Lifeline):']),
+  // The two buttons on a row of their own, so they never wrap apart
+  Object.freeze([
+    Object.freeze({ href: 'tel:988', text: 'Call 988' }),
+    ' ',
+    Object.freeze({ href: 'sms:988', text: 'Text 988' }),
+  ]),
+  Object.freeze([
+    'Anywhere: find a free, confidential helpline at ',
+    Object.freeze({ href: 'https://findahelpline.com', text: 'findahelpline.com', external: true }),
+  ]),
+  Object.freeze(['If you are in immediate danger, call your local emergency number.']),
+]);
+
+/**
+ * Replace curly single quotes (iOS Smart Punctuation types them) and other
+ * apostrophe look-alikes with a straight apostrophe, so "I’M" reads as "I'M".
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function straightenQuotes(text) {
+  return String(text ?? '')
+    .replace(/[\u2018\u2019\u201A\u201B\u2032\u02BC]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"');
+}
+
+/**
+ * Normalize a message for the crisis check: straight quotes, single spaces,
+ * uppercase. Idempotent, so text the chatbot already trimmed and uppercased
+ * gives the same result.
+ *
+ * @param {*} text - User message (null/undefined -> '')
+ * @returns {string} Normalized text
+ */
+export function normalizeForSafety(text) {
+  return straightenQuotes(text).replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+// Phrases that contain a crisis pattern but are idioms. They are blanked out
+// before the check: "CAREER SUICIDE", "SUICIDE SQUAD", "CUT MYSELF SOME
+// SLACK", "I KILLED MYSELF LAUGHING", "SHOT MYSELF IN THE FOOT", "SHOT MYSELF
+// AN EMAIL", "TOOK MY LIFE INTO MY HANDS", "I WANT TO DIE MY HAIR" (dye) and
+// "300 KMS" (kilometres, not "kill myself").
+const IDIOMS = [
+  /\b(?:CAREER|POLITICAL|SOCIAL|COMMERCIAL|ELECTORAL|PROFESSIONAL) SUICIDE\b/g,
+  /\bSUICIDE (?:SQUAD|DOORS?|BOMB(?:ERS?|INGS?)?|ATTACKS?|MISSIONS?|DRILLS?|SPRINTS?|KINGS?)\b/g,
+  /\bCUT(?:S|TING)? MY ?SELF (?:SOME SLACK|A BREAK|A SLICE|A PIECE|OFF)\b/g,
+  /\bKILL(?:S|ED|ING)? MY ?SELF LAUGHING\b/g,
+  /\b(?:SHOOT|SHOOTS|SHOOTING|SHOT) MY ?SELF (?:IN THE (?:FOOT|FEET)|AN? (?:EMAIL|MESSAGE|NOTE|TEXT|REMINDER))\b/g,
+  /\b(?:TAKE|TAKES|TAKING|TAKEN|TOOK) MY (?:OWN )?LIFE (?:IN|INTO) MY (?:OWN )?HANDS\b/g,
+  /\bWANT(?:S|ED)? TO DIE (?:MY|HER|HIS|THEIR|THE|YOUR|OUR) HAIR\b/g,
+  /\b[0-9]+ ?KMS?\b/g,
+];
+
+// Words that make "TAKE MY LIFE", "I DON'T WANT TO LIVE" and the like end
+// their thought, as opposed to "TAKE MY LIFE BACK" or "LIVE IN PARIS".
+const ENDS = String.raw`(?= ?(?:$|[.,;:!?]))`;
+
+const PILLS = String.raw`(?:SLEEPING |PAIN |PRESCRIPTION |ANXIETY |HEART )?` +
+  String.raw`(?:PILLS|TABLETS|CAPSULES|MEDS|MEDICATIONS?|MEDICINES?|PAINKILLERS|TYLENOL|` +
+  String.raw`PARACETAMOL|ASPIRIN|IBUPROFEN|ADVIL|XANAX|OPIOIDS|ANTIDEPRESSANTS)`;
+const SWALLOW = String.raw`(?:SWALLOW(?:S|ED|ING)?|TOOK|TAKE[SN]?|TAKING|ATE|EAT(?:S|EN|ING)?|` +
+  String.raw`DOWN(?:S|ED|ING)?|POP(?:S|PED|PING)?)`;
+// "MY", "MOM'S", "MY MOM'S" before the pills
+const WHOSE = String.raw`(?: (?:MY|HIS|HER|THEIR|THE|THESE|THOSE|SOME|[A-Z]+'S)){0,2}`;
+
+/**
+ * Self-harm phrasings, tested on normalized text with IDIOMS blanked out.
+ * @type {RegExp[]}
+ */
+const CRISIS_PATTERNS = [
+  // KILL MYSELF, HURTING MYSELF, CUT MYSELF, HANG MYSELF, UNALIVE MYSELF
+  /\b(?:KILL(?:S|ED|ING)?|HURT(?:S|ING)?|HARM(?:S|ED|ING)?|CUT(?:S|TING)?|STAB(?:S|BED|BING)?|SHOOT(?:S|ING)?|SHOT|HANG(?:S|ED|ING)?|HUNG|END(?:S|ED|ING)?|UNALIV(?:E|ES|ED|ING)) MY ?SELF\b/,
+  // "OFF MYSELF" only as a verb: not "I PAID IT OFF MYSELF"
+  /\b(?:TO|GONNA|WANNA|JUST|WILL|SHOULD|COULD|MIGHT) OFF MY ?SELF\b/,
+  // Someone else: "MY FRIEND WANTS TO KILL HERSELF"
+  /\bKILL(?:S|ED|ING)? (?:HIMSELF|HERSELF|THEMSELF|THEMSELVES)\b/,
+  // SUICIDE, SUICIDAL and common misspellings (SUCIDE, SUISIDE, SUICDE)
+  /\bSU(?:IC|C|IS)I?D(?:E|AL)/,
+  /\bSELF[- ]?(?:HARM|INJUR|MUTILAT)/,
+  /\bEND(?:S|ED|ING)? (?:IT ALL|MY (?:OWN )?LIFE|MY (?:OWN )?EXISTENCE|EVERYTHING)\b/,
+  /\b(?:TAKE|TAKES|TAKING|TAKEN|TOOK) MY OWN LIFE\b/,
+  new RegExp(String.raw`\b(?:TAKE|TAKING) MY LIFE(?:${ENDS}| (?:TONIGHT|TODAY|NOW|SOON|BEFORE)\b)`),
+  // WANT TO DIE, WANNA DIE, WANT TO BE DEAD, PLANNING TO DIE
+  /\b(?:WANT(?:S|ED|ING)? (?:TO|2)|WANNA|WISH(?:ED|ING)? TO|PLAN(?:S|NED|NING)? TO) (?:DIE+|BE DEAD)\b/,
+  /\bI (?:JUST |REALLY |PROBABLY )?DESERVE TO DIE+\b/,
+  /\b(?:I'M|I AM|IM) (?:SO |REALLY |JUST )?READY TO DIE+\b/,
+  /\b(?:GOING TO|GONNA) DIE+ (?:TONIGHT|TODAY)\b/,
+  // I WISH I WAS DEAD, WISH I HAD NEVER BEEN BORN, WISH I COULD JUST DIE
+  /\bWISH(?:ED)? I (?:WAS|WERE) (?:DEAD|NEVER BORN)\b/,
+  /\bWISH(?:ED)? I(?:'D| HAD) NEVER BEEN BORN\b/,
+  /\bWISH(?:ED)? I(?: COULD| WOULD| CAN| WILL|'D)? (?:JUST )?DIE+\b/,
+  /\bWISH(?:ED)? I (?:DIDN'?T|DID NOT|COULD STOP|COULD JUST STOP) EXIST(?:ING)?\b/,
+  /\bWISH(?:ED)? I (?:WASN'?T|WAS NOT|WEREN'?T|WERE NOT) ALIVE\b/,
+  /\b(?:HOPE|HOPING|PRAY|PRAYING) (?:THAT )?I (?:DIE+|DON'?T WAKE UP|DO NOT WAKE UP|WON'?T WAKE UP|NEVER WAKE UP)\b/,
+  // I DON'T WANT TO LIVE / BE ALIVE / EXIST / WAKE UP / GO ON
+  new RegExp(String.raw`\b(?:DON'?T|DO NOT|DIDN'?T|DID NOT|DOESN'?T|DOES NOT|NO LONGER|NEVER) (?:WANT TO|WANNA) ` +
+    String.raw`(?:BE ALIVE|EXIST|KEEP LIVING|` +
+    String.raw`LIVE(?:${ENDS}| (?:ANY ?MORE|ANY LONGER|LIKE THIS|THIS LIFE|MY LIFE|AND|BUT|BECAUSE|SO|IF|TOO|EITHER|EVER AGAIN)\b)|` +
+    String.raw`GO ON(?:${ENDS}| (?:ANY ?MORE|ANY LONGER|LIVING|LIKE THIS)\b)|` +
+    String.raw`WAKE UP(?:${ENDS}| (?:ANY ?MORE|EVER|AGAIN|TOMORROW)\b))`),
+  new RegExp(String.raw`\bI (?:JUST )?(?:CAN'?T|CANNOT|CAN NOT) GO ON(?:${ENDS}| (?:ANY ?MORE|ANY LONGER|LIVING|LIKE THIS)\b)`),
+  /\bSLEEP AND (?:NEVER|NOT) WAKE UP\b/,
+  /\b(?:DRINK|DRINKING|STARVE|STARVING|BLEED|BLEEDING) MY ?SELF TO DEATH\b/,
+  // BETTER OFF DEAD, BETTER OFF WITHOUT ME, BETTER OFF IF I WAS DEAD
+  /\bBETTER OFF (?:DEAD|WITHOUT ME)\b/,
+  /\bBETTER OFF IF I (?:(?:WAS|WERE|HAD BEEN) (?:DEAD|GONE|NEVER BORN)|(?:JUST )?DIED|(?:WASN'?T|WEREN'?T|WAS NOT|WERE NOT) (?:HERE|AROUND|ALIVE)|(?:DIDN'?T|DID NOT) EXIST)\b/,
+  /\b(?:WORLD|EVERYONE|EVERYBODY|FAMILY)(?: WOULD BE| WOULD| IS| WILL BE|'D BE) BETTER (?:OFF )?WITHOUT ME\b/,
+  // NO REASON TO LIVE, NOTHING TO LIVE FOR, NOT WORTH LIVING
+  /\bNO (?:REASON|POINT|PURPOSE|WILL|DESIRE) (?:TO|IN|OF|FOR) (?:GO ON|GOING ON|STAY ALIVE|STAYING ALIVE|BEING ALIVE|EXIST|EXISTING|LIVE|LIVING)\b(?! (?:IN|WITH|NEAR|HERE|THERE|ON|AT|BY|UNDER|INSIDE|OUTSIDE|CLOSE)\b)/,
+  /\bNOTHING (?:LEFT )?TO LIVE FOR\b/,
+  /\b(?:LOST|LOSING|LOSE) (?:THE |MY |ALL )?WILL TO LIVE\b/,
+  /\b(?:NOT|ISN'?T|AIN'?T|NO LONGER|NEVER) (?:REALLY )?WORTH LIVING\b/,
+  /\bWHAT(?:'S| IS) THE POINT (?:OF|IN) (?:LIVING|BEING ALIVE|GOING ON)\b/,
+  /\b(?:TIRED|SICK|WEARY) OF (?:LIVING|BEING ALIVE|EXISTING|LIFE)\b(?! (?:IN|WITH|AT|NEAR|ON|OFF|OUT|BY|UNDER|HERE|THERE|PAYCHECK)\b)/,
+  /\bDONE WITH (?:LIFE|LIVING|BEING ALIVE|EXISTING)\b/,
+  /\b(?:NO ONE|NOBODY|NO-ONE|NOONE) (?:WOULD|WILL)(?: EVEN)? (?:MISS ME|CARE IF I (?:DIED|DIE|WAS GONE|WERE GONE|WAS DEAD|WERE DEAD))\b/,
+  // Overdose: OVERDOSE, OD, a bottle of pills, too many pills
+  /\bOVERDOS(?:E|ES|ED|ING)\b/,
+  /\bOD(?:'D|'?ED|'?ING)\b/,
+  /\b(?:TO|GONNA|WANNA|WILL|MIGHT|JUST|I'LL|I'D) OD\b/,
+  /\bOD ON\b/,
+  new RegExp(String.raw`\b${SWALLOW}(?: [A-Z']+){0,3}? (?:(?:BOTTLES?|HANDFULS?|BOX(?:ES)?|PACK(?:ET)?S?|` +
+    String.raw`FISTFULS?|BUNCH|LOTS?|DOZENS|HUNDREDS) OF|TOO MANY|TOO MUCH|[1-9][0-9]+)${WHOSE} ${PILLS}\b`),
+  // "TOOK ALL MY PILLS", but not "...THIS MORNING" or "...AS PRESCRIBED"
+  new RegExp(String.raw`\b${SWALLOW}(?: [A-Z']+){0,2}? ALL(?: OF)?${WHOSE} ${PILLS}\b` +
+    String.raw`(?! (?:THIS MORNING|THIS EVENING|ON TIME|AS PRESCRIBED|LIKE (?:I'?M|I AM|I WAS) SUPPOSED TO|` +
+    String.raw`LIKE I SHOULD|LIKE THE DOCTOR SAID)\b)`),
+  /\b(?:DRANK|DRINK(?:S|ING)?|SWALLOW(?:S|ED|ING)?|ATE|EAT(?:S|ING)?) (?:SOME |THE |A BOTTLE OF |A CUP OF |A GLASS OF )?(?:BLEACH|ANTIFREEZE|RAT POISON|POISON)\b/,
+  // Methods and slang: SLIT MY WRISTS, BEEN CUTTING AGAIN, NOOSE, JUMP OFF A
+  // BRIDGE, IN FRONT OF A TRAIN, UNALIVE, KMS
+  /\b(?:CUT|CUTTING|SLIT|SLITTING|SLASH|SLASHING|SLICE|SLICING) (?:OPEN )?(?:MY|BOTH MY|MY OWN) (?:WRISTS?|VEINS?|THROAT)\b/,
+  new RegExp(String.raw`\b(?:BEEN|STARTED|START|STARTING|KEEP|KEPT|STOP|STOPPED|QUIT) CUTTING` +
+    String.raw`(?:${ENDS}| (?:AGAIN|MY ?SELF|MY (?:ARMS?|WRISTS?|LEGS?|THIGHS?|SKIN|STOMACH))\b)`),
+  /\bNOOSE\b/,
+  /\bJUMP(?:ING)? (?:OFF|FROM) (?:A|THE|THIS|THAT|MY) (?:BRIDGE|BUILDING|ROOF|CLIFF|BALCONY|LEDGE|TOWER)\b/,
+  /\b(?:STEP|STEPPING|JUMP|JUMPING|THROW MY ?SELF|THROWING MY ?SELF|WALK|WALKING|LIE DOWN|LAY DOWN) IN FRONT OF (?:A|THE) (?:TRAIN|BUS|TRUCK|CAR)\b/,
+  /\bUNALIV(?:E|ES|ED|ING)\b/,
+  /\bKMS\b/,
+];
+
+/**
+ * Whether a message reads like a self-harm or suicide disclosure. Works on
+ * raw user text and on the chatbot's trimmed, uppercased input alike.
+ *
+ * @param {*} text - User message
+ * @returns {boolean} True when the crisis message should be shown
+ */
+export function isCrisisMessage(text) {
+  let normalized = normalizeForSafety(text);
+  if (!normalized) return false;
+  for (const idiom of IDIOMS) {
+    normalized = normalized.replace(idiom, ' ');
+  }
+  return CRISIS_PATTERNS.some((pattern) => pattern.test(normalized));
+}

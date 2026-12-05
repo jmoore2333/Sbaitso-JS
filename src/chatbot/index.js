@@ -9,6 +9,10 @@
  * @module chatbot
  */
 
+import { CRISIS_SIGNAL, CRISIS_SPEECH, isCrisisMessage, straightenQuotes } from './safety.js';
+
+export { CRISIS_SIGNAL };
+
 // Response patterns extracted from SBAITSO2.EXE
 // Updated to match original v2.20 exactly per behavior-manifest.md
 const PATTERNS = {
@@ -30,11 +34,8 @@ const PATTERNS = {
   ],
 
   validation: {
-    empty: [
-      "DON'T BE SHY, TALK TO ME.",
-      "DON'T JUST PRESS ENTER, TALK TO ME.",
-      'PLEASE TYPE SOMETHING.',
-    ],
+    // Empty input has a single answer (manifest 8.1)
+    empty: 'PLEASE TYPE SOMETHING',
     tooShort: [
       "THAT'S TOO BRIEF.",
       'PLEASE ENTER MORE INFORMATION.',
@@ -257,6 +258,12 @@ const CLAUSE_STARTERS = new Set([
 // Question words that can lead a phrase before the auxiliary: "HOW LONG HAVE
 // YOU", "WHAT ELSE HAVE YOU", "WHICH ONE HAD YOU".
 const QUESTION_WORDS = new Set(['HOW', 'WHAT', 'WHICH', 'WHOSE', 'WHO', 'WHOM']);
+// Words ending in 'S that are a subject and its verb ("IT IS", "LET US"), not
+// a noun's possessive like "JOHN'S".
+const S_CONTRACTIONS = new Set([
+  "IT'S", "HE'S", "SHE'S", "THAT'S", "WHAT'S", "WHO'S", "THERE'S", "HERE'S",
+  "WHERE'S", "HOW'S", "LET'S",
+]);
 // Prepositions and verbs whose object "YOU" is even when more words follow:
 // "WITH YOU I AM HAPPY", "I SAW YOU LEAVE", and HAVE and DO when they are not
 // a question's auxiliary: "I HAD YOU FIRED", "I DID YOU A FAVOR".
@@ -346,12 +353,17 @@ function startsStatement(word) {
  * @param {string[]} clause - Uppercase words of the clause
  * @param {number} end - Index of the last word before the auxiliary
  * @returns {boolean} The words up to `end` are a question phrase, such as
- *   "HOW LONG" or "WHAT ELSE"
+ *   "HOW LONG", "WHAT ELSE", "HOW MANY CATS OR DOGS" or "WHICH OF JOHN'S BOOKS"
  */
 function isQuestionPhrase(clause, end) {
   for (let n = end; n >= 0; n--) {
-    if (QUESTION_WORDS.has(clause[n])) return true;
-    if (startsStatement(clause[n]) || CLAUSE_STARTERS.has(clause[n])) return false;
+    const word = clause[n];
+    if (QUESTION_WORDS.has(word)) return true;
+    // AND / OR and a noun's possessive stay inside the phrase: "HOW MANY
+    // BROTHERS AND SISTERS", "HOW MANY OF MOM'S COOKIES"
+    if (word === 'AND' || word === 'OR') continue;
+    if (/'S$/.test(word) && !S_CONTRACTIONS.has(word)) continue;
+    if (startsStatement(word) || CLAUSE_STARTERS.has(word)) return false;
   }
   return false;
 }
@@ -404,11 +416,13 @@ function reflectYou(clause, k) {
  */
 function reflectWord(clause, k) {
   const word = clause[k];
-  const prev = clause[k - 1] ?? '';
   const next = clause[k + 1] ?? '';
+  // The subject before a verb, past an adverb: "YOU REALLY ARE", "I STILL WAS"
+  const s = isAdverb(clause[k - 1] ?? '') ? k - 2 : k - 1;
+  const prev = clause[s] ?? '';
   // ARE and WERE agree with a "YOU" that becomes "I" ("YOU ARE" -> "I AM"),
   // not with an object ("IF I WERE YOU" -> "IF YOU WERE ME")
-  const withI = () => (prev === 'YOU' && reflectYou(clause, k - 1) === 'I') ||
+  const withI = () => (prev === 'YOU' && reflectYou(clause, s) === 'I') ||
     (next === 'YOU' && reflectYou(clause, k + 1) === 'I');
   switch (word) {
     case 'YOU':
@@ -569,6 +583,58 @@ export function isSignal(response) {
 }
 
 /**
+ * The text SAY speaks and shows. SAY repeats the user's words (manifest 2.1),
+ * so it must never pass the UI a control signal: "SAY __QUIT__" says QUIT and
+ * "SAY __COLOR_3__" says COLOR 3 instead of acting on them.
+ *
+ * @param {string} text - Normalized text after "SAY "
+ * @returns {string} Trimmed text, never a signal ('' if nothing is left)
+ */
+function sayText(text) {
+  const trimmed = text.trim();
+  return isSignal(trimmed) ? trimmed.replace(/_+/g, ' ').trim() : trimmed;
+}
+
+// The cascade generateParityError() builds: errors, RECOVERED, then PARITY
+const PARITY_CASCADE = /^(?:PARITY ERR \.\.\. \d+ \?\?\?\n)+PARITY ERR \.\.\. RECOVERED\nPARITY$/;
+
+/**
+ * @param {*} response - Chatbot response
+ * @returns {boolean} True for a PARITY ERR cascade, from SAY PARITY, a
+ *   profanity meltdown or <R> replaying either
+ */
+export function isParityCascade(response) {
+  return typeof response === 'string' && PARITY_CASCADE.test(response);
+}
+
+/**
+ * The words SBTALKER speaks for a response. The PARITY ERR cascade is shown
+ * in full but only "PARITY" is spoken: the original "ends with RECOVERED
+ * then speaks PARITY" (manifest 2.2), and the meltdown shows the same cascade
+ * (manifest 7.4). Every other response is spoken as shown.
+ *
+ * @param {*} response - Chatbot response as displayed
+ * @returns {*} 'PARITY' for a cascade, otherwise the response unchanged
+ */
+export function speechFor(response) {
+  return isParityCascade(response) ? 'PARITY' : response;
+}
+
+/**
+ * The words to speak for anything respond() returns: CRISIS_SPEECH for the
+ * crisis signal, nothing for the other UI signals, and speechFor() for a
+ * reply.
+ *
+ * @param {*} response - Chatbot response or UI signal
+ * @returns {string} Text to speak ('' for none)
+ */
+export function spokenText(response) {
+  if (response === CRISIS_SIGNAL) return CRISIS_SPEECH;
+  if (isSignal(response)) return '';
+  return String(speechFor(response) ?? '');
+}
+
+/**
  * Dr. Sbaitso Chatbot
  */
 export class Chatbot {
@@ -635,13 +701,24 @@ export class Chatbot {
    * Process user input and generate a response
    *
    * @param {string} input - User's message
-   * @returns {string} Chatbot response
+   * @returns {string} Chatbot response, or a UI signal such as '__QUIT__' or
+   *   CRISIS_SIGNAL (see isSignal)
    */
   respond(input) {
+    // Crisis safety net first, for every input (owner decision, 2026-12-05):
+    // a self-harm message gets the help message instead of any classic reply,
+    // even inside SAY, the HELP pager or the quit menu. It leaves the
+    // conversation state alone: not kept for <R>, and not counted as
+    // repetition or profanity.
+    if (isCrisisMessage(input)) {
+      return CRISIS_SIGNAL;
+    }
+
     this.conversationCount++;
 
-    // Normalize input
-    const normalizedInput = String(input ?? '').trim().toUpperCase();
+    // Normalize input. Curly apostrophes (iOS Smart Punctuation) become
+    // straight ones, so "I’M" reflects like "I'M".
+    const normalizedInput = straightenQuotes(String(input ?? '')).trim().toUpperCase();
 
     // <R> replays the last response ("Enter <R> to listen to the last
     // response", HELP page 1; manifest 5.1). The replay itself is not stored,
@@ -679,19 +756,20 @@ export class Chatbot {
 
     // Empty input (manifest 8.1)
     if (!normalizedInput) {
-      return this.randomChoice(PATTERNS.validation.empty);
+      return PATTERNS.validation.empty;
     }
 
     // SAY command - direct text-to-speech (bypasses therapy AI)
     if (normalizedInput.startsWith('SAY ')) {
-      const text = normalizedInput.slice(4).trim();
+      const raw = normalizedInput.slice(4).trim();
+      if (raw === 'PARITY') {
+        return this.generateParityError();
+      }
+      const text = sayText(raw);
       if (!text) {
         return 'SOMETHING IS WRONG HERE';
       }
-      if (text === 'PARITY') {
-        return this.generateParityError();
-      }
-      return text;  // Return text literally to be spoken
+      return text;  // Spoken literally, but never a UI signal
     }
     if (normalizedInput === 'SAY') {
       return 'SOMETHING IS WRONG HERE';

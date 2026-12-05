@@ -6,7 +6,7 @@
  */
 
 import { TTS } from '../tts/index.js';
-import { Chatbot } from '../chatbot/index.js';
+import { Chatbot, spokenText } from '../chatbot/index.js';
 
 export class Sbaitso {
   constructor() {
@@ -29,7 +29,9 @@ export class Sbaitso {
   /**
    * Process user input and generate spoken response
    * @param {string} text - User's input text
-   * @returns {Promise<{text: string, audio: AudioBuffer}>}
+   * @returns {Promise<{text: string, audio: AudioBuffer|undefined}>} The
+   *   response (possibly a UI signal) and the speech result, if anything was
+   *   spoken (see spokenText)
    */
   async respond(text) {
     if (!this.initialized) {
@@ -37,7 +39,8 @@ export class Sbaitso {
     }
 
     const response = this.chatbot.getResponse(text);
-    const audio = await this.tts.speak(response);
+    const speech = spokenText(response);
+    const audio = speech ? await this.tts.speak(speech) : undefined;
 
     return { text: response, audio };
   }
