@@ -44,6 +44,7 @@ This project brings Dr. Sbaitso to your browser with **100% authentic voice synt
 | `QUIT` | Shows quit menu |
 | `GOODBYE` | Personalized farewell |
 | `SAY [text]` | Speak text literally |
+| `R` | Repeat the last response |
 
 ### Dot Commands
 | Command | Description |
@@ -63,7 +64,7 @@ This project brings Dr. Sbaitso to your browser with **100% authentic voice synt
 ## Quick Start
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 22.12+ (see `.nvmrc`)
 - The original Dr. Sbaitso DOS files (see below)
 
 ### 1. Clone the Repository
@@ -104,6 +105,7 @@ This creates `public/dos/sbaitso-v2.jsdos` containing everything JS-DOS needs. T
 - Creating a properly structured JS-DOS bundle (ZIP with `.jsdos/` as first entry)
 - Using store compression (required by JS-DOS v8)
 - Converting line endings to Unix format (CRLF→LF, required by JS-DOS)
+- Printing the bundle's `Version` (a hash of its contents). The app adds it to the bundle URL (`?v=<hash>`) so browsers fetch a rebuilt bundle instead of the copy JS-DOS cached. The hash is read when Vite starts: restart `npm run dev` after `npm run bundle`.
 
 > **Windows Users:** If you can't run shell scripts, use the PowerShell version instead:
 > ```powershell
@@ -117,7 +119,15 @@ This creates `public/dos/sbaitso-v2.jsdos` containing everything JS-DOS needs. T
 npm run dev
 ```
 
-Open http://localhost:5173 and hear that iconic robotic voice.
+Open http://localhost:8787 and hear that iconic robotic voice.
+
+### 5. Test
+
+```bash
+npm test
+```
+
+Runs the unit tests with Node's built-in test runner. They need neither a browser nor the Creative Labs files.
 
 ## How It Works
 
@@ -148,7 +158,7 @@ Open http://localhost:5173 and hear that iconic robotic voice.
 
 ### The SPKLOOP Bridge
 
-The key innovation is `SPKLOOP.COM`, a custom 807-byte DOS program that:
+The key innovation is `SPKLOOP.COM`, a custom 693-byte DOS program that:
 
 1. Detects the loaded SBTALKER TSR via `INT 2F`
 2. Captures keyboard input from JS-DOS
@@ -165,9 +175,11 @@ See [dos-bundle/custom/SPKLOOP.ASM](dos-bundle/custom/SPKLOOP.ASM) for the full 
 
 ```bash
 cp wrangler.toml.example wrangler.toml
-# Edit wrangler.toml with your settings
+# Set `name` to YOUR Worker (wrangler.toml is gitignored)
 npm run deploy
 ```
+
+`npm run deploy` builds the site, then runs the deploy guard (`npm run check:deploy`) and the tests, and only then calls `wrangler deploy`. The guard stops the deploy if `dist/` holds unexpected files or if the JS-DOS bundle is missing, malformed or stale (built before the last change to `dos-bundle/custom/`). Run `npm run bundle` to fix the bundle.
 
 ### Static Hosting
 
