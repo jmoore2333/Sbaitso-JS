@@ -3,13 +3,14 @@
  * line-by-line speech (F10) and the js-dos key guard (F12).
  */
 
-import { describe, it } from 'node:test';
+import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 // Minimal DOM stand-in so `instanceof HTMLInputElement` works in Node
 globalThis.HTMLInputElement ??= class HTMLInputElement {};
 
 const { splitSpeechLines, speakLines, shouldBlockKey, installKeyGuard } = await import('../src/ui/index.js');
+const tts = await import('../src/tts/jsdos-tts.js');
 
 /** Fake text/other input element */
 function input(type) {
@@ -28,18 +29,18 @@ describe('splitSpeechLines', () => {
 });
 
 describe('speakLines', () => {
-  it('speaks each line separately, flagging all but the last as continued', async () => {
+  it('speaks each line separately, flagging every line after the first as a continuation', async () => {
     const calls = [];
     const reply = ['PARITY ERR ... 1 ???', 'PARITY ERR ... RECOVERED', '', 'PARITY'].join('\n');
     await speakLines(async (line, options) => { calls.push([line, options]); }, reply);
     assert.deepEqual(calls, [
-      ['PARITY ERR ... 1 ???', { continuation: true }],
+      ['PARITY ERR ... 1 ???', { continuation: false }],
       ['PARITY ERR ... RECOVERED', { continuation: true }],
-      ['PARITY', { continuation: false }],
+      ['PARITY', { continuation: true }],
     ]);
   });
 
-  it('can mark the last line as continued as well', async () => {
+  it('can mark the first line as a continuation as well', async () => {
     const calls = [];
     await speakLines(async (line, options) => { calls.push(options.continuation); }, 'A\nB', { continuation: true });
     assert.deepEqual(calls, [true, true]);
@@ -67,6 +68,41 @@ describe('speakLines', () => {
     let called = false;
     await speakLines(async () => { called = true; }, '\n \n');
     assert.equal(called, false);
+  });
+});
+
+describe('speakLines with the JS-DOS voice (continuation contract)', () => {
+  /** Letters and spaces typed into the fake emulator, split at each Enter */
+  function typedLines(events) {
+    const lines = [];
+    let line = '';
+    for (const [code, pressed] of events) {
+      if (!pressed) continue;
+      if (code === tts.KEY_ENTER) {
+        lines.push(line);
+        line = '';
+      } else {
+        line += String.fromCharCode(code);
+      }
+    }
+    return lines;
+  }
+
+  after(() => tts.__resetForTest());
+
+  it('gives each reply a fresh length cap and shares it across the reply lines', async () => {
+    const events = [];
+    tts.__resetForTest();
+    tts.__setCIForTest({ sendKeyEvent: (code, pressed) => events.push([code, pressed]) });
+
+    // A reply that uses up the whole cap...
+    const longReply = 'ABCDE '.repeat(99) + 'ABCDEF';
+    assert.equal(longReply.length, tts.MAX_SPOKEN_CHARS);
+    await speakLines(tts.speak, longReply);
+    // ...must not starve the first line of the next reply
+    await speakLines(tts.speak, 'FIRST LINE\nSECOND LINE');
+
+    assert.deepEqual(typedLines(events).slice(-2), ['FIRST LINE', 'SECOND LINE']);
   });
 });
 

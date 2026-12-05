@@ -42,16 +42,22 @@ export function splitSpeechLines(text) {
 /**
  * Speak a reply line by line, waiting for each line before the next.
  *
+ * Every line after the first is sent with { continuation: true }: in the TTS
+ * layer that means "this continues the previous call's reply", so the whole
+ * reply shares one length cap. The first line starts a fresh cap, unless the
+ * caller says the text itself continues an earlier call.
+ *
  * @param {(line: string, options: {continuation: boolean}) => Promise<*>} speak - TTS speak function
  * @param {string} text - Reply text, possibly multi-line
  * @param {Object} [options]
- * @param {boolean} [options.continuation=false] - More speech follows the last line
+ * @param {boolean} [options.continuation=false] - The first line continues an
+ *   earlier call's reply too (e.g. the next line of the greeting)
  * @returns {Promise<void>}
  */
 export async function speakLines(speak, text, { continuation = false } = {}) {
   const lines = splitSpeechLines(text);
   for (let i = 0; i < lines.length; i++) {
-    await speak(lines[i], { continuation: i < lines.length - 1 || continuation });
+    await speak(lines[i], { continuation: continuation || i > 0 });
   }
 }
 
@@ -367,13 +373,14 @@ export function initUI(sbaitso) {
     state = STATE.GREETING;
     hideInput();
 
-    // Each line is shown and spoken individually (manifest 1.2)
+    // Each line is shown and spoken individually (manifest 1.2). The lines
+    // after the first continue the same reply, sharing its TTS length cap.
     for (let i = 0; i < greetingLines.length; i++) {
       const displayLine = greetingLines[i].replace('{NAME}', userName);
       appendText(' ' + displayLine + '\n');
 
       if (displayLine.trim()) {
-        await speakAndWait(displayLine, { continuation: i < greetingLines.length - 1 });
+        await speakAndWait(displayLine, { continuation: i > 0 });
       }
     }
 

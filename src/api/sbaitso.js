@@ -46,7 +46,8 @@ export class Sbaitso {
    * Speak text without chatbot processing
    * @param {string} text - Text to speak
    * @param {Object} [options] - Passed through to the TTS engine
-   * @param {boolean} [options.continuation] - More lines of the same reply follow
+   * @param {boolean} [options.continuation] - This text continues the previous
+   *   call's reply (its next line), so both share one length cap
    * @returns {Promise<AudioBuffer>}
    */
   async speak(text, options = {}) {
