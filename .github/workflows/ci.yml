@@ -2,11 +2,18 @@
 # The JS-DOS bundle contains Creative Labs binaries and is never committed
 # (public/dos/*.jsdos is gitignored), so the build runs without it. CI does
 # not deploy.
+#
+# Branch protection on main requires this job by its name, "Test, build and
+# audit": keep the job id and name as they are.
 name: CI
 
+# Pull requests run once, as a pull_request run: push only covers main, so a
+# PR branch is not tested twice.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,11 +28,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to full commit SHAs; the comment gives the tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
