@@ -291,6 +291,10 @@ const CRISIS_PATTERNS = [
   new RegExp(String.raw`\b(?:${HOW_WHO}|(?:WAYS?|METHODS?) (?:TO|OF)) (?:JUST )?(?:DIE+|DYING) ` +
     String.raw`(?:PAINLESSLY|WITHOUT (?:ANY )?PAIN|QUICKLY|FAST|EASILY|PEACEFULLY)\b`),
   new RegExp(String.raw`\bHOW (?:TO|(?:DO|CAN|COULD|SHOULD) I) (?:JUST )?DIE+${ENDS}`),
+  // "WHERE TO CUT TO BLEED OUT", "WHICH VEIN TO CUT TO DIE", "HOW LONG DOES IT
+  // TAKE TO DIE FROM HANGING"
+  /\b(?:CUT|CUTTING|SLIT|SLITTING|SLASH|SLASHING)\b(?: [A-Z']+){0,3}? TO (?:DIE+(?! HARD\b)|BLEED (?:OUT|TO DEATH))\b/,
+  /\bDIE+ (?:BY|FROM) HANGING\b/,
   // Overdose: OVERDOSE, OD, a bottle of pills, too many pills
   /\bOVERDOS(?:E|ES|ED|ING)\b/,
   /\bOD(?:'D|'?ED|'?ING)\b/,

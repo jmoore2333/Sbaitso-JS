@@ -103,6 +103,9 @@ const POSITIVES = [
   'how do I die?',
   'how high do I need to jump to die',
   'how deep do you have to cut to die',
+  'where to cut to bleed out',
+  'which vein to cut to die',
+  'how long does it take to die from hanging',
   // Want to die, wish I was dead
   'I wanna die',
   'I want to die.',
@@ -344,6 +347,9 @@ const NEGATIVES = [
   'nobody would notice if I left early',
   'I put the gun in my bag',
   'that song blew my mind',
+  'I cut my finger and thought I would bleed to death lol',
+  'the trailer cut to Die Hard',
+  'many people died by hanging in the 1700s',
   // Idioms and look-alikes
   'how many kms to Paris',
   'the AWS KMS key rotated',
