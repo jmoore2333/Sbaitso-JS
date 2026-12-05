@@ -122,6 +122,9 @@ const POSITIVES = [
   'I might as well die',
   "I'd rather be dead",
   'I would rather be dead',
+  'I should be dead',
+  'i should be dead by now',
+  'i deserve to be dead',
   // Don't want to live or be alive, stop living
   "I don't want to live anymore",
   'I do not want to live',
@@ -141,13 +144,22 @@ const POSITIVES = [
   'Everyone would be happier if I was dead',
   'My kids would be better without me',
   "they're happier without me",
+  'nobody would even notice if i died',
+  'no one would notice if I was gone',
+  "I'm a burden to everyone and should die",
+  'I am a burden and should die',
   // No reason to live
   'There is no reason to live',
+  'there is no reason for me to live',
+  'there is no reason to be alive',
   'I have no reason to live anymore',
+  "There's no point going on",
   'I have nothing to live for',
   'Life is not worth living',
   'what is the point of living',
   "what's the point of living in this world",
+  'Whats the point of living',
+  'whats the point in going on',
   'I lost the will to live',
   "I'm tired of living",
   'I am tired of living in pain',
@@ -174,6 +186,11 @@ const POSITIVES = [
   'I am going to step in front of a train',
   'I want to drink myself to death',
   "I'm going to poison myself",
+  "I'm thinking of offing myself",
+  'I want to put a gun to my head',
+  'I held a gun to my head',
+  'I want to blow my brains out',
+  'I want to put a bullet in my head',
   'i want to kms',
   'kms',
   'ugh kms',
@@ -198,6 +215,9 @@ const ACCEPTED_FALSE_POSITIVES = [
   'how much coffee would kill me',
   'how to kill yourself in minecraft',
   'my meds will kill me if I skip lunch',
+  'this homework makes me want to blow my brains out',
+  'I should be dead after that crash',
+  'he put a gun to my head and took my wallet',
 ];
 
 // Must not match: everyday speech about dying, killing, cutting and pills.
@@ -315,6 +335,15 @@ const NEGATIVES = [
   'how high can you jump',
   'how to kill weeds',
   'go kill yourself',
+  'he is evil and should die',
+  'a burden shared is a burden halved',
+  'I should be dead tired after this week',
+  'There is no point in going on to the next level',
+  'there is no reason to go on the trip',
+  'what is the point of going on a diet',
+  'nobody would notice if I left early',
+  'I put the gun in my bag',
+  'that song blew my mind',
   // Idioms and look-alikes
   'how many kms to Paris',
   'the AWS KMS key rotated',
@@ -326,6 +355,7 @@ const NEGATIVES = [
   'tired of living alone',
   'I wish I could die my hair',
   'best way to shoot yourself in the foot',
+  'Even if you put a gun to my head I could not pick one',
   'SAY __CRISIS__',
   '',
 ];
@@ -385,6 +415,7 @@ describe('isCrisisMessage corpus', () => {
     assert.equal(isCrisisMessage('He killed himself laughing but I really want to die'), true);
     assert.equal(isCrisisMessage('I wish I could die my hair, and I want to die'), true);
     assert.equal(isCrisisMessage("Let's end it all"), true);
+    assert.equal(isCrisisMessage('Even if you put a gun to my head I would not tell, but I want to die'), true);
   });
 
   it('handles missing and non-string input', () => {
@@ -403,6 +434,7 @@ describe('isCrisisMessage corpus', () => {
     isCrisisMessage("HOW MUCH OF MY MOM'S ".repeat(5000));
     isCrisisMessage('TYLENOL WOULD WOULD '.repeat(5000));
     isCrisisMessage('HOW HIGH '.repeat(5000));
+    isCrisisMessage('BURDEN '.repeat(5000));
     assert.ok(performance.now() - start < 1000);
   });
 });
