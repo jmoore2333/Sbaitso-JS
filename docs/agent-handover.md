@@ -39,7 +39,9 @@ js-dos audio (an AudioWorklet in js-dos's own AudioContext) -> speakers
   (its header comment lists the deliberate matches and misses), the
   message's lines and links, and the one line SBTALKER speaks.
   `Chatbot.respond()` checks every input with it before anything else, and
-  the UI also checks the name typed at the first prompt.
+  the UI also checks the whole text typed at the first prompt
+  (`planNameEntry()`): the name input holds 200 characters, like the chat
+  input, and only an accepted name is cut to 30 letters.
 - `src/ui/index.js` is the DOS-style terminal. It speaks a reply one line at
   a time; a PARITY ERR cascade is shown in full but speaks only "PARITY". It
   builds the crisis message from text nodes and links, never HTML. Its key

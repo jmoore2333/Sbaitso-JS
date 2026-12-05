@@ -12,7 +12,9 @@ globalThis.HTMLInputElement ??= class HTMLInputElement {};
 
 const {
   splitSpeechLines, speakLines, shouldBlockKey, installKeyGuard, planReply, lineDelay, buildCrisisBlock,
+  planNameEntry, createNameInput, NAME_MAX_LENGTH, NAME_INPUT_MAX_LENGTH,
 } = await import('../src/ui/index.js');
+const { readFileSync } = await import('node:fs');
 const tts = await import('../src/tts/jsdos-tts.js');
 const { Chatbot } = await import('../src/chatbot/index.js');
 const { CRISIS_SIGNAL, CRISIS_SPEECH, CRISIS_LINES } = await import('../src/chatbot/safety.js');
@@ -281,5 +283,72 @@ describe('buildCrisisBlock', () => {
     const custom = buildCrisisBlock(doc, [['<img src=x onerror=alert(1)>', { href: 'tel:1', text: '<b>1</b>' }]]);
     assert.equal(custom.textContent, '<img src=x onerror=alert(1)><b>1</b>\n');
     assert.deepEqual(elements(custom).map((el) => el.tagName), ['SPAN', 'SPAN', 'A']);
+  });
+});
+
+describe('name prompt: crisis check before the name rule', () => {
+  /** What the name input passes on: the browser keeps maxLength characters */
+  const submit = (text) => planNameEntry(text.slice(0, NAME_INPUT_MAX_LENGTH));
+
+  it('shows the crisis message for sentences longer than a name', () => {
+    for (const text of [
+      'My life is hell and I want to die',
+      'Where do I go for help? I want to kill myself.',
+      'everyone would be better off if I was dead',
+      'I have been thinking about hurting myself lately',
+      `${'I had a long day at work and nothing went right. '.repeat(3)}I want to die`,
+    ]) {
+      assert.ok(text.length > NAME_MAX_LENGTH, text);
+      assert.ok(text.length <= NAME_INPUT_MAX_LENGTH, text);
+      assert.deepEqual(submit(text), { action: 'crisis', name: '' }, text);
+    }
+  });
+
+  it('checks the crisis net before the letters-only rule', () => {
+    assert.deepEqual(planNameEntry('kms'), { action: 'crisis', name: '' });
+    assert.deepEqual(planNameEntry('  I want to die  '), { action: 'crisis', name: '' });
+  });
+
+  it('greets a name in capitals, keeping its first NAME_MAX_LENGTH letters', () => {
+    assert.deepEqual(planNameEntry(' Bob '), { action: 'name', name: 'BOB' });
+    const long = 'Abcdefghij'.repeat(4);
+    assert.deepEqual(submit(long), { action: 'name', name: long.slice(0, NAME_MAX_LENGTH).toUpperCase() });
+    assert.equal(submit(long).name.length, NAME_MAX_LENGTH);
+  });
+
+  it('answers ENTER ALPHABETS ONLY for anything else, and nothing for an empty entry', () => {
+    for (const text of ['Bob Smith', 'R2D2', 'hello!']) {
+      assert.deepEqual(planNameEntry(text), { action: 'error', name: '' }, text);
+    }
+    for (const text of ['', '   ', undefined]) {
+      assert.deepEqual(planNameEntry(text), { action: null, name: '' });
+    }
+  });
+});
+
+describe('createNameInput', () => {
+  const doc = {
+    createElement: (tagName) => ({
+      tagName: tagName.toUpperCase(),
+      style: {},
+      attributes: {},
+      setAttribute(name, value) { this.attributes[name] = String(value); },
+    }),
+  };
+  const nameInput = createNameInput(doc);
+
+  it('holds as many characters as the chat input, more than the longest name', () => {
+    const chat = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/<input[^>]*id="input"[^>]*>/)[0];
+    assert.equal(nameInput.maxLength, NAME_INPUT_MAX_LENGTH);
+    assert.match(chat, new RegExp(`\\smaxlength="${NAME_INPUT_MAX_LENGTH}"`));
+    assert.ok(NAME_INPUT_MAX_LENGTH > NAME_MAX_LENGTH);
+  });
+
+  it('is a labelled text input without autocomplete', () => {
+    assert.equal(nameInput.tagName, 'INPUT');
+    assert.equal(nameInput.type, 'text');
+    assert.equal(nameInput.id, 'name-input');
+    assert.equal(nameInput.autocomplete, 'off');
+    assert.equal(nameInput.attributes['aria-label'], 'Your name');
   });
 });

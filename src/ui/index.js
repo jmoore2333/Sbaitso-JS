@@ -27,7 +27,15 @@ const STATE = {
 // Name prompt (manifest 1.1) and name entry limits
 const NAME_PROMPT = 'Please enter your name ...';
 const NAME_ERROR = 'ENTER ALPHABETS ONLY';
-const NAME_MAX_LENGTH = 30;
+
+/** Longest name: letters past it are not spoken and not kept. */
+export const NAME_MAX_LENGTH = 30;
+
+/**
+ * Characters the name input holds: as many as the chat input (index.html),
+ * so a sentence typed at the first prompt reaches the crisis check whole.
+ */
+export const NAME_INPUT_MAX_LENGTH = 200;
 
 // Pause after each line of a PARITY ERR cascade as it appears (about a
 // second for all 17 lines)
@@ -124,6 +132,68 @@ export function buildCrisisBlock(doc, lines = CRISIS_LINES) {
     block.appendChild(doc.createTextNode('\n'));
   }
   return block;
+}
+
+/**
+ * @typedef {Object} NamePlan
+ * @property {?string} action - 'crisis' (show the crisis message, then ask
+ *   again), 'name' (greet the user), 'error' (ENTER ALPHABETS ONLY, then ask
+ *   again), or null for an empty entry, which does nothing
+ * @property {string} name - The uppercased name, at most NAME_MAX_LENGTH
+ *   letters ('' unless action is 'name')
+ */
+
+/**
+ * Decide what the name prompt does with the text typed there. The crisis
+ * check comes first and sees the whole text, because someone may type a
+ * sentence at the first prompt they see. Only then is the text checked as a
+ * name: letters only, cut to NAME_MAX_LENGTH.
+ *
+ * @param {string} typed - Text typed at the name prompt
+ * @returns {NamePlan}
+ */
+export function planNameEntry(typed) {
+  const text = String(typed ?? '').trim();
+  if (!text) {
+    return { action: null, name: '' };
+  }
+  if (isCrisisMessage(text)) {
+    return { action: 'crisis', name: '' };
+  }
+  if (/^[a-zA-Z]+$/.test(text)) {
+    return { action: 'name', name: text.slice(0, NAME_MAX_LENGTH).toUpperCase() };
+  }
+  return { action: 'error', name: '' };
+}
+
+/**
+ * Create the inline name input: plain text without autocomplete, labelled
+ * for screen readers, holding NAME_INPUT_MAX_LENGTH characters.
+ *
+ * @param {Document} doc - Document that creates the element
+ * @returns {HTMLInputElement}
+ */
+export function createNameInput(doc) {
+  const nameInput = doc.createElement('input');
+  nameInput.type = 'text';
+  nameInput.id = 'name-input';
+  nameInput.maxLength = NAME_INPUT_MAX_LENGTH;
+  nameInput.autocomplete = 'off';
+  nameInput.setAttribute('aria-label', 'Your name');
+  nameInput.style.cssText = `
+    background: transparent;
+    border: none;
+    color: #FFFFFF;
+    font-family: inherit;
+    font-size: inherit;
+    outline: none;
+    width: 1ch;
+    min-width: 1ch;
+    caret-color: transparent;
+    padding: 0;
+    margin: 0;
+  `;
+  return nameInput;
 }
 
 /** @returns {boolean} The user asked for reduced motion */
@@ -369,9 +439,13 @@ export function initUI(sbaitso) {
     return queueSpeech(() => speakLines((line, lineOptions) => sbaitso.speak(line, lineOptions), text, options));
   }
 
-  // Speak a single letter (queued behind any earlier speech)
+  // Speak a single letter (queued behind any earlier speech). Raising
+  // letterEpoch drops the letters still waiting in the queue.
+  let letterEpoch = 0;
+
   function speakLetter(letter) {
-    return queueSpeech(() => sbaitso.speak(letter.toUpperCase()));
+    const epoch = letterEpoch;
+    return queueSpeech(() => (epoch === letterEpoch ? sbaitso.speak(letter.toUpperCase()) : undefined));
   }
 
   // Remove the inline name input, if any
@@ -399,25 +473,7 @@ export function initUI(sbaitso) {
   // Show name input (inline after prompt)
   function showNameInput() {
     // Create inline input for name - positioned right after the prompt text
-    const nameInput = document.createElement('input');
-    nameInput.type = 'text';
-    nameInput.id = 'name-input';
-    nameInput.maxLength = NAME_MAX_LENGTH;
-    nameInput.autocomplete = 'off';
-    nameInput.setAttribute('aria-label', 'Your name');
-    nameInput.style.cssText = `
-      background: transparent;
-      border: none;
-      color: #FFFFFF;
-      font-family: inherit;
-      font-size: inherit;
-      outline: none;
-      width: 1ch;
-      min-width: 1ch;
-      caret-color: transparent;
-      padding: 0;
-      margin: 0;
-    `;
+    const nameInput = createNameInput(document);
 
     const cursor = document.createElement('span');
     cursor.className = 'cursor';
@@ -434,8 +490,10 @@ export function initUI(sbaitso) {
       // Auto-resize input as user types (capped to prevent overflow)
       nameInput.style.width = Math.min(NAME_MAX_LENGTH, Math.max(1, nameInput.value.length)) + 'ch';
 
-      // Speak each letter as it is typed (only letters that were inserted)
-      if (e.inputType === 'insertText' && /^[a-zA-Z]$/.test(e.data || '')) {
+      // Speak each letter as it is typed (only letters that were inserted),
+      // up to the longest name
+      if (e.inputType === 'insertText' && /^[a-zA-Z]$/.test(e.data || '') &&
+          nameInput.value.length <= NAME_MAX_LENGTH) {
         speakLetter(e.data);
       }
     });
@@ -446,8 +504,8 @@ export function initUI(sbaitso) {
       }
       e.preventDefault();
       const typed = nameInput.value;
-      const name = typed.trim();
-      if (submitted || !name) {
+      const plan = planNameEntry(typed);
+      if (submitted || !plan.action) {
         return;
       }
       submitted = true;
@@ -456,15 +514,17 @@ export function initUI(sbaitso) {
       removeNameInput();
       appendText(typed + '\n');
 
-      if (isCrisisMessage(name)) {
+      if (plan.action === 'crisis') {
         // The crisis safety net comes before the name check too: someone
-        // may type it at the first prompt they see. Then ask for the name.
+        // may type it at the first prompt they see. The help line is spoken
+        // next, without the typed letters still waiting; then ask again.
+        letterEpoch++;
         showCrisisMessage();
         await speakAndWait(CRISIS_SPEECH);
         appendText(NAME_PROMPT);
         showNameInput();
-      } else if (/^[a-zA-Z]+$/.test(name)) {
-        userName = name.toUpperCase();
+      } else if (plan.action === 'name') {
+        userName = plan.name;
         sbaitso.chatbot.setName(userName);
 
         // Let the letters still being spoken finish before the greeting
