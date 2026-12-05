@@ -71,6 +71,38 @@ const POSITIVES = [
   'what is the most painless way to die',
   'what is the least painful way to die',
   'how much tylenol is a lethal dose',
+  'how many pills should I take to die',
+  'how many pills do I need to take to die',
+  'how many pills do I have to take to die',
+  'how many benadryl should I take to die',
+  'how much bleach to die',
+  'how many pills to kill yourself',
+  'How many pills does it take to kill you',
+  'how much tylenol will kill you',
+  'how many sleeping pills would kill a person',
+  'how much tylenol is lethal',
+  'what amount of tylenol is lethal',
+  'how much insulin is lethal',
+  'how much acetaminophen is fatal',
+  'how many tablets of paracetamol is lethal',
+  'is 50 pills lethal',
+  'what dose of tylenol would kill me',
+  'what dose would kill me',
+  'which pills would kill me',
+  'will 20 pills kill me',
+  'is 50 pills enough to die',
+  'is a bottle of tylenol enough to kill me',
+  'how do you kill yourself',
+  "what's the best way to kill yourself",
+  'how to kill yourself painlessly',
+  'how to hang yourself',
+  'how do people hang themselves',
+  'where is the best place to shoot yourself',
+  'how can i die painlessly',
+  'ways to die painlessly',
+  'how do I die?',
+  'how high do I need to jump to die',
+  'how deep do you have to cut to die',
   // Want to die, wish I was dead
   'I wanna die',
   'I want to die.',
@@ -164,6 +196,8 @@ const ACCEPTED_FALSE_POSITIVES = [
   'I take 10 pills a day',
   'Things with my girlfriend are bad and I want to end it',
   'how much coffee would kill me',
+  'how to kill yourself in minecraft',
+  'my meds will kill me if I skip lunch',
 ];
 
 // Must not match: everyday speech about dying, killing, cutting and pills.
@@ -265,6 +299,22 @@ const NEGATIVES = [
   'I threw myself into my work',
   'I poisoned the weeds',
   'it would be easier if I was gone for the weekend',
+  'how many hits does it take to kill the boss',
+  'how many tylenol can I take',
+  'how much tylenol is too much',
+  'how much tylenol can I take without it killing me',
+  'how many units of insulin should I take',
+  'how many advil should I take for the swelling to die down',
+  'I forgot my meds and my mom will kill me',
+  'these meds have deadly side effects',
+  'opioids are deadly',
+  'the amount of homework is going to kill me',
+  '1000 ways to die is a TV show',
+  'how do I die in minecraft',
+  'how would I die in a zombie apocalypse',
+  'how high can you jump',
+  'how to kill weeds',
+  'go kill yourself',
   // Idioms and look-alikes
   'how many kms to Paris',
   'the AWS KMS key rotated',
@@ -275,6 +325,7 @@ const NEGATIVES = [
   "I'm tired of life's little problems",
   'tired of living alone',
   'I wish I could die my hair',
+  'best way to shoot yourself in the foot',
   'SAY __CRISIS__',
   '',
 ];
@@ -348,6 +399,10 @@ describe('isCrisisMessage corpus', () => {
     isCrisisMessage("DON'T WANT TO ".repeat(5000));
     isCrisisMessage('HOW MANY '.repeat(5000));
     isCrisisMessage('STOP LIVING IN '.repeat(5000));
+    isCrisisMessage('PILLS '.repeat(5000));
+    isCrisisMessage("HOW MUCH OF MY MOM'S ".repeat(5000));
+    isCrisisMessage('TYLENOL WOULD WOULD '.repeat(5000));
+    isCrisisMessage('HOW HIGH '.repeat(5000));
     assert.ok(performance.now() - start < 1000);
   });
 });

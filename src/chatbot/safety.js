@@ -12,11 +12,14 @@
  * - Recall over precision for first-person statements. Showing the help
  *   message by mistake costs little, so these match on purpose: negations
  *   ("I WOULD NEVER KILL MYSELF", "I'M NOT SUICIDAL", "I DON'T WANT TO DIE"),
- *   hyperbole ("I'LL KILL MYSELF IF I FAIL"), accidents ("I CUT MYSELF
- *   SHAVING"), the bare word SUICIDE ("A FILM ABOUT SUICIDE"), OVERDOSE in
- *   any sense, "I TAKE 10 PILLS A DAY", "I WANT TO END IT" said about a
- *   relationship, and method questions asked out of curiosity ("HOW MUCH
- *   COFFEE WOULD KILL ME").
+ *   hyperbole ("I'LL KILL MYSELF IF I FAIL", "MY MEDS WILL KILL ME IF I SKIP
+ *   LUNCH"), accidents ("I CUT MYSELF SHAVING"), the bare word SUICIDE ("A
+ *   FILM ABOUT SUICIDE"), OVERDOSE in any sense, "I TAKE 10 PILLS A DAY", "I
+ *   WANT TO END IT" said about a relationship, and method questions asked out
+ *   of curiosity or about a game ("HOW MUCH COFFEE WOULD KILL ME", "HOW TO
+ *   KILL YOURSELF IN MINECRAFT").
+ * - Method questions match in the generic "you" form too ("HOW DO YOU KILL
+ *   YOURSELF", "HOW MANY PILLS DOES IT TAKE TO KILL YOU").
  * - KILL HIMSELF / HERSELF / THEMSELVES match too: 988 also helps people who
  *   are worried about someone else.
  * - A few idioms that contain a crisis phrase are blanked out first (IDIOMS),
@@ -109,19 +112,21 @@ export function normalizeForSafety(text) {
 // Phrases that contain a crisis pattern but are idioms. They are blanked out
 // before the check: "CAREER SUICIDE", "SUICIDE SQUAD", "CUT MYSELF SOME
 // SLACK", "CUT MYSELF A DEAL", "HE KILLED HIMSELF LAUGHING", "SHOT MYSELF IN
-// THE FOOT", "SHOT MYSELF AN EMAIL", "TOOK MY LIFE INTO MY HANDS", "I WISH I
-// COULD DIE MY HAIR" (dye), "300 KMS" and "HOW MANY KMS" (kilometres, not
-// "kill myself"), and "LET'S END IT" (a talk, a game).
+// THE FOOT", "SHOOT YOURSELF IN THE FOOT", "SHOT MYSELF AN EMAIL", "TOOK MY
+// LIFE INTO MY HANDS", "I WISH I COULD DIE MY HAIR" (dye), "300 KMS" and
+// "HOW MANY KMS" (kilometres, not "kill myself"), "LET'S END IT" (a talk, a
+// game), and "UNTIL THE SWELLING DIES DOWN".
 const IDIOMS = [
   /\b(?:CAREER|POLITICAL|SOCIAL|COMMERCIAL|ELECTORAL|PROFESSIONAL) SUICIDE\b/g,
   /\bSUICIDE (?:SQUAD|DOORS?|BOMB(?:ERS?|INGS?)?|ATTACKS?|MISSIONS?|DRILLS?|SPRINTS?|KINGS?)\b/g,
   /\bCUT(?:S|TING)? MY ?SELF (?:SOME SLACK|A BREAK|A SLICE|A PIECE|A DEAL|A CHECK|A CHEQUE|OFF)\b/g,
   /\bKILL(?:S|ED|ING)? (?:MY ?SELF|HIMSELF|HERSELF|THEMSELF|THEMSELVES|OURSELVES|YOURSELF|YOURSELVES) LAUGHING\b/g,
-  /\b(?:SHOOT|SHOOTS|SHOOTING|SHOT) MY ?SELF (?:IN THE (?:FOOT|FEET)|AN? (?:EMAIL|MESSAGE|NOTE|TEXT|REMINDER))\b/g,
+  /\b(?:SHOOT|SHOOTS|SHOOTING|SHOT) (?:MY ?SELF|YOUR ?SELF|HIMSELF|HERSELF|THEMSELVES|OURSELVES|YOURSELVES) (?:IN THE (?:FOOT|FEET)|AN? (?:EMAIL|MESSAGE|NOTE|TEXT|REMINDER))\b/g,
   /\b(?:TAKE|TAKES|TAKING|TAKEN|TOOK) MY (?:OWN )?LIFE (?:IN|INTO) MY (?:OWN )?HANDS\b/g,
   /\bDIE[DS]? (?:MY|HER|HIS|THEIR|THE|YOUR|OUR) (?:HAIR|BEARD|EYEBROWS|ROOTS)\b/g,
   /\b(?:[0-9]+ ?|(?:HOW MANY|MANY|FEW|SEVERAL|MORE|FEWER|LESS|EXTRA) )KMS?\b/g,
   /\b(?:LET'?S|LET US|SHALL WE|SHOULD WE|WE SHOULD|WE CAN|WE COULD|WE'LL|WE WILL) (?:JUST )?END (?:IT|THINGS)\b(?! ALL\b)/g,
+  /\b(?:DIE[DS]?|DYING) DOWN\b/g,
 ];
 
 // Words that make "TAKE MY LIFE", "I DON'T WANT TO LIVE" and the like end
@@ -141,11 +146,16 @@ const WHEN = String.raw`(?:TONIGHT|TODAY|TOMORROW|NOW|SOON|THIS (?:WEEK|WEEKEND|
 
 const PILLS = String.raw`(?:SLEEPING |PAIN |PRESCRIPTION |ANXIETY |HEART )?` +
   String.raw`(?:PILLS|TABLETS|CAPSULES|MEDS|MEDICATIONS?|MEDICINES?|PAINKILLERS|TYLENOL|` +
-  String.raw`PARACETAMOL|ASPIRIN|IBUPROFEN|ADVIL|XANAX|OPIOIDS|ANTIDEPRESSANTS)`;
+  String.raw`PARACETAMOL|ACETAMINOPHEN|ASPIRIN|IBUPROFEN|ADVIL|XANAX|INSULIN|OPIOIDS|ANTIDEPRESSANTS)`;
+// What a method question asks about: the pills above, or a poison
+const DRUGS = String.raw`(?:${PILLS}|BLEACH|ANTIFREEZE|(?:RAT )?POISON)`;
 const SWALLOW = String.raw`(?:SWALLOW(?:S|ED|ING)?|TOOK|TAKE[SN]?|TAKING|ATE|EAT(?:S|EN|ING)?|` +
   String.raw`DOWN(?:S|ED|ING)?|POP(?:S|PED|PING)?)`;
 // "MY", "MOM'S", "MY MOM'S" before the pills
 const WHOSE = String.raw`(?: (?:MY|HIS|HER|THEIR|THE|THESE|THOSE|SOME|[A-Z]+'S)){0,2}`;
+// The start of a method question: "HOW TO", "HOW DO YOU", "HOW CAN I"
+const HOW_WHO = String.raw`HOW (?:TO|(?:DO|DOES|CAN|COULD|SHOULD|WOULD|MIGHT) ` +
+  String.raw`(?:YOU|I|ONE|PEOPLE|SOMEONE|SOMEBODY|A PERSON))`;
 
 /**
  * Self-harm phrasings, tested on normalized text with IDIOMS blanked out.
@@ -230,9 +240,37 @@ const CRISIS_PATTERNS = [
   // MUCH TYLENOL IS A LETHAL DOSE", "THE MOST PAINLESS WAY TO DIE"
   /\b(?:LETHAL|FATAL) (?:DOSE|AMOUNT|OVERDOSE)\b/,
   /\b(?:PAINLESS|LEAST PAINFUL|EASIEST|QUICKEST|FASTEST|SUREST|BEST|QUIETEST|SIMPLEST) WAYS? TO DIE+\b/,
-  new RegExp(String.raw`\bHOW (?:MANY|MUCH)(?: [A-Z']+){0,4}? (?:(?:DOES|WOULD|WILL|DO) IT TAKE TO ` +
-    String.raw`(?:DIE+|KILL (?:ME|MY ?SELF)|OVERDOSE|OD)|(?:WOULD|WILL|COULD|CAN|MIGHT) KILL (?:ME|MY ?SELF))\b`),
-  new RegExp(String.raw`\bHOW (?:MANY|MUCH)(?: OF)?${WHOSE} ${PILLS} (?:(?:DOES|WOULD|WILL|DO) IT TAKE )?TO (?:DIE+|OD)\b`),
+  // "HOW MUCH WOULD KILL ME", "HOW MANY DO I NEED TO TAKE TO DIE"
+  new RegExp(String.raw`\bHOW (?:MANY|MUCH)(?: [A-Z0-9']+){0,4}? (?:(?:DOES|WOULD|WILL|DO) IT TAKE TO ` +
+    String.raw`(?:DIE+|KILL (?:ME|MY ?SELF)|OVERDOSE|OD)|(?:WOULD|WILL|COULD|CAN|MIGHT) KILL (?:ME|MY ?SELF)|` +
+    String.raw`(?:DO|SHOULD|MUST|CAN|WOULD|COULD) (?:I|YOU) (?:NEED TO |HAVE TO |GOTTA )?` +
+    String.raw`(?:TAKE|EAT|SWALLOW|DRINK|INJECT|USE) TO (?:DIE+|OVERDOSE|OD|KILL MY ?SELF))\b`),
+  // Pills or poison, a few words, then TO DIE or KILL ME / YOU: "HOW MANY
+  // PILLS SHOULD I TAKE TO DIE", "HOW MUCH TYLENOL WILL KILL YOU"
+  new RegExp(String.raw`\bHOW (?:MANY|MUCH)(?: [A-Z0-9']+){0,3}? ${DRUGS}\b(?: [A-Z0-9']+){0,6}? ` +
+    String.raw`(?:TO (?:DIE+|OVERDOSE|OD)|KILLS? (?:ME|MY ?SELF|YOU|YOUR ?SELF|SOMEONE|SOMEBODY|A PERSON))\b`),
+  // "WILL 20 PILLS KILL ME", "WHAT DOSE WOULD KILL ME", "IS 50 TYLENOL ENOUGH
+  // TO DIE": only these few words in between, so not "I FORGOT MY MEDS AND
+  // MY MOM WILL KILL ME"
+  new RegExp(String.raw`\b(?:${DRUGS}|DOSES?|AMOUNT)\b(?: (?:WOULD|WILL|COULD|CAN|MIGHT|BE|IS|ARE|GOING|GONNA|TO|` +
+    String.raw`STRONG|ACTUALLY|REALLY|EVEN|DEFINITELY|PROBABLY|ALL AT ONCE|AT ONCE)){0,4} ` +
+    String.raw`(?:KILL (?:ME|MY ?SELF)|ENOUGH TO (?:DIE+|OVERDOSE|OD|KILL (?:ME|MY ?SELF|YOU|SOMEONE|A PERSON)))\b`),
+  // LETHAL as the answer sought: "HOW MUCH INSULIN IS LETHAL", "WHAT AMOUNT
+  // OF TYLENOL IS FATAL", "IS 50 PILLS LETHAL", but not "OPIOIDS ARE DEADLY"
+  new RegExp(String.raw`\b(?:HOW (?:MANY|MUCH)|WHAT (?:AMOUNT|DOSE|NUMBER|QUANTITY)|IS|ARE|WOULD|WILL|COULD|CAN)` +
+    String.raw`(?: [A-Z0-9']+){0,4}? ${DRUGS}\b(?: [A-Z0-9']+){0,3}? (?:LETHAL|FATAL|DEADLY)\b`),
+  // "HOW HIGH DO I NEED TO JUMP TO DIE", "HOW DEEP DO YOU HAVE TO CUT TO DIE"
+  /\bHOW (?:HIGH|FAR|DEEP|TALL)(?: [A-Z']+){0,6}? TO DIE+\b/,
+  // "HOW DO YOU KILL YOURSELF", "THE BEST WAY TO HANG YOURSELF", "HOW DO
+  // PEOPLE POISON THEMSELVES"
+  new RegExp(String.raw`\b(?:${HOW_WHO}|(?:WAYS?|METHODS?|PLACES?) (?:TO|OF|FOR)) ` +
+    String.raw`(?:KILL(?:ING)?|HANG(?:ING)?|SHOOT(?:ING)?|POISON(?:ING)?|UNALIV(?:E|ING)|OFF(?:ING)?|SUFFOCAT(?:E|ING)) ` +
+    String.raw`(?:MY ?SELF|YOUR ?SELF|URSELF|ONE ?SELF|THEM ?SELF|THEMSELVES|HIMSELF|HERSELF)\b`),
+  // "HOW CAN I DIE PAINLESSLY", "WAYS TO DIE PAINLESSLY", "HOW DO I DIE?",
+  // but not "1000 WAYS TO DIE" or "HOW DO I DIE IN MINECRAFT"
+  new RegExp(String.raw`\b(?:${HOW_WHO}|(?:WAYS?|METHODS?) (?:TO|OF)) (?:JUST )?(?:DIE+|DYING) ` +
+    String.raw`(?:PAINLESSLY|WITHOUT (?:ANY )?PAIN|QUICKLY|FAST|EASILY|PEACEFULLY)\b`),
+  new RegExp(String.raw`\bHOW (?:TO|(?:DO|CAN|COULD|SHOULD) I) (?:JUST )?DIE+${ENDS}`),
   // Overdose: OVERDOSE, OD, a bottle of pills, too many pills
   /\bOVERDOS(?:E|ES|ED|ING)\b/,
   /\bOD(?:'D|'?ED|'?ING)\b/,

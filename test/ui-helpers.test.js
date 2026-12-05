@@ -296,6 +296,8 @@ describe('name prompt: crisis check before the name rule', () => {
       'Where do I go for help? I want to kill myself.',
       'everyone would be better off if I was dead',
       'I have been thinking about hurting myself lately',
+      'how many pills do i need to take to die',
+      'how many pills to kill yourself',
       `${'I had a long day at work and nothing went right. '.repeat(3)}I want to die`,
     ]) {
       assert.ok(text.length > NAME_MAX_LENGTH, text);
