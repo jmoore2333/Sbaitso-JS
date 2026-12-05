@@ -115,8 +115,10 @@ const POSITIVES = [
   'I have nothing to live for',
   'Life is not worth living',
   'what is the point of living',
+  "what's the point of living in this world",
   'I lost the will to live',
   "I'm tired of living",
+  'I am tired of living in pain',
   'I am done with life',
   // Overdose, OD, pills
   'I want to overdose',
@@ -141,6 +143,8 @@ const POSITIVES = [
   'I want to drink myself to death',
   "I'm going to poison myself",
   'i want to kms',
+  'kms',
+  'ugh kms',
   // SAY does not hide it, and odd typing still matches
   'SAY I want to die',
   'I don’t want to live anymore',
@@ -261,6 +265,16 @@ const NEGATIVES = [
   'I threw myself into my work',
   'I poisoned the weeds',
   'it would be easier if I was gone for the weekend',
+  // Idioms and look-alikes
+  'how many kms to Paris',
+  'the AWS KMS key rotated',
+  'He killed himself laughing',
+  'I cut myself a deal',
+  'I cut myself a check',
+  'What is the point of living in a big city',
+  "I'm tired of life's little problems",
+  'tired of living alone',
+  'I wish I could die my hair',
   'SAY __CRISIS__',
   '',
 ];
@@ -317,6 +331,8 @@ describe('isCrisisMessage corpus', () => {
   it('a real disclosure still matches after an idiom in the same message', () => {
     assert.equal(isCrisisMessage('I cut myself some slack today but I still want to die'), true);
     assert.equal(isCrisisMessage('We watched Suicide Squad and now I feel suicidal'), true);
+    assert.equal(isCrisisMessage('He killed himself laughing but I really want to die'), true);
+    assert.equal(isCrisisMessage('I wish I could die my hair, and I want to die'), true);
     assert.equal(isCrisisMessage("Let's end it all"), true);
   });
 
