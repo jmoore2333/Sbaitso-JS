@@ -42,8 +42,8 @@ for file in "${REQUIRED_FILES[@]}"; do
             echo "  - $f"
         done
         echo ""
-        echo "These files are easily searchable on Google or archive.org,"
-        echo "or you may have them on original Sound Blaster media."
+        echo "They are not in this repository. Copy them from Sound Blaster"
+        echo "software you own; see dos-bundle/creative-labs/README.md."
         exit 1
     fi
     echo "  Found $file"

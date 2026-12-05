@@ -42,8 +42,8 @@ foreach ($file in $RequiredFiles) {
             Write-Host "  - $f"
         }
         Write-Host ""
-        Write-Host "These files are easily searchable on Google or archive.org,"
-        Write-Host "or you may have them on original Sound Blaster media."
+        Write-Host "They are not in this repository. Copy them from Sound Blaster"
+        Write-Host "software you own; see dos-bundle\creative-labs\README.md."
         exit 1
     }
     Write-Host "  Found $file"

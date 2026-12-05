@@ -2,7 +2,6 @@
  * Sbaitso API - Unified interface for TTS and Chatbot
  *
  * This layer keeps TTS and chatbot loosely coupled.
- * Future versions can swap chatbot for LLM while keeping same voice.
  */
 
 import { TTS } from '../tts/index.js';
