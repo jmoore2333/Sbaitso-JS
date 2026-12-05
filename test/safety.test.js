@@ -354,6 +354,8 @@ const NEGATIVES = [
   "I'm tired of life's little problems",
   'tired of living alone',
   'I wish I could die my hair',
+  'can we end it now?',
+  'could we end it here',
   'best way to shoot yourself in the foot',
   'Even if you put a gun to my head I could not pick one',
   'SAY __CRISIS__',
@@ -415,6 +417,7 @@ describe('isCrisisMessage corpus', () => {
     assert.equal(isCrisisMessage('He killed himself laughing but I really want to die'), true);
     assert.equal(isCrisisMessage('I wish I could die my hair, and I want to die'), true);
     assert.equal(isCrisisMessage("Let's end it all"), true);
+    assert.equal(isCrisisMessage('can we end it all'), true);
     assert.equal(isCrisisMessage('Even if you put a gun to my head I would not tell, but I want to die'), true);
   });
 
