@@ -1,15 +1,17 @@
 /**
  * Golden tests for the Dr. Sbaitso chatbot, checked against
  * docs/research/behavior-manifest.md (section numbers cited per test).
+ * The Sbaitso facade tests at the end cover its chatbot/TTS delegation.
  *
  * Math.random is stubbed so randomChoice() is deterministic:
  * pick(i, n) selects element i of an n-element response pool.
  */
 
-import { describe, it } from 'node:test';
+import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Chatbot, reflectPronouns, isSignal } from '../src/chatbot/index.js';
+import { Sbaitso } from '../src/api/sbaitso.js';
 
 const QUIT_MENU = '<C>ontinue  <N>ew patient  <Q>uit  .....';
 const A_EGG = 'THE ANSWER IS ASHDKJHASDHGSAGHJADGAASDSAD';
@@ -443,5 +445,49 @@ describe('pronoun reflection', () => {
     const bot = newBot();
     assert.equal(bot.respond('Can I trust my doctor?'), 'WHY DO YOU ASK CAN YOU TRUST YOUR DOCTOR?');
     assert.equal(bot.respond('Do you like me?'), 'WHY DO YOU ASK DO I LIKE YOU?');
+  });
+});
+
+describe('Sbaitso facade', () => {
+  let sbaitso;
+  let calls;
+
+  beforeEach(() => {
+    calls = [];
+    sbaitso = new Sbaitso();
+    sbaitso.chatbot = newBot();
+    sbaitso.tts = {
+      speak: async (text, options) => { calls.push(['speak', text, options]); },
+      shutdown: async () => { calls.push(['shutdown']); },
+    };
+    sbaitso.initialized = true;
+  });
+
+  it('passes speak options through to the TTS', async () => {
+    await sbaitso.speak('HELLO', { continuation: true });
+    await sbaitso.speak('BYE');
+    assert.deepEqual(calls, [['speak', 'HELLO', { continuation: true }], ['speak', 'BYE', {}]]);
+  });
+
+  it('resetConversation() resets the chatbot', () => {
+    sbaitso.chatbot.respond('I AM SAD');
+    sbaitso.resetConversation();
+    assert.equal(sbaitso.chatbot.lastInput, '');
+    assert.equal(sbaitso.chatbot.name, 'USER');
+  });
+
+  it('shutdown() stops the TTS once and rejects later speech', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    await sbaitso.shutdown();
+    await sbaitso.shutdown();
+    assert.deepEqual(calls, [['shutdown']]);
+    await assert.rejects(sbaitso.speak('HELLO'), /not initialized/);
+  });
+
+  it('shutdown() tolerates a TTS without shutdown()', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    delete sbaitso.tts.shutdown;
+    await sbaitso.shutdown();
+    assert.equal(sbaitso.isShutdown, true);
   });
 });
