@@ -54,13 +54,27 @@ export const MAX_LINE_CHARS = 200;
  */
 export const MAX_SPOKEN_CHARS = 600;
 
-// Typing cadence (ms). Plain keys keep the 20/30 cadence the bridge has
-// always used; Shift gets its own settle time on each side of the key.
-const KEY_HOLD_MS = 20;
-const KEY_GAP_MS = 30;
+// Typing cadence (ms). Plain keys: 8 ms hold, 8 ms gap (was 20/30).
+// Measured on the real bundle, 20 rounds each of a 200-character line of
+// letters, digits and shifted marks, the greeting and nine single letters,
+// read back from the DOS screen: 5/5 and 8/8 typed every character
+// intact, and 8/8 stayed intact with the page CPU-throttled 4x and with a
+// second emulator speaking; 8/8 keeps one step of margin. Shift gets its
+// own settle time on each side of the key.
+const KEY_HOLD_MS = 8;
+const KEY_GAP_MS = 8;
 const SHIFT_SETTLE_MS = 20;
 const ENTER_HOLD_MS = 50;
 const ENTER_GAP_MS = 100;
+
+/** The typing cadence, for tests and diagnostics. */
+export const TYPING_CADENCE = Object.freeze({
+  holdMs: KEY_HOLD_MS,
+  gapMs: KEY_GAP_MS,
+  shiftSettleMs: SHIFT_SETTLE_MS,
+  enterHoldMs: ENTER_HOLD_MS,
+  enterGapMs: ENTER_GAP_MS,
+});
 
 // Speech-length model (ms), see estimateSpeechDuration().
 const SPEECH_OVERHEAD_MS = 300;

@@ -27,6 +27,7 @@ import {
   shutdownTTS,
   isTTSReady,
   SPEECH_PACING,
+  TYPING_CADENCE,
   __resetForTest,
   __setCIForTest,
   __setAudioActivityForTest,
@@ -819,6 +820,35 @@ describe('speak() with a fake command interface', () => {
   it('shutdownTTS is safe when nothing was started', async () => {
     await quietly(() => shutdownTTS());
     assert.equal(isTTSReady(), false);
+  });
+});
+
+// ---------------------------------------------------------------
+// Typing cadence (real timers)
+// ---------------------------------------------------------------
+
+describe('typing cadence', () => {
+  beforeEach(() => __resetForTest());
+  afterEach(() => __resetForTest());
+
+  it('holds and spaces plain keys no faster than the measured-safe cadence', async () => {
+    // On the real bundle 5/5 and 8/8 typed every character intact;
+    // 8/8 keeps one step of margin. Going faster needs new measurements.
+    assert.ok(TYPING_CADENCE.holdMs >= 8 && TYPING_CADENCE.gapMs >= 8);
+    const times = [];
+    const ci = makeFakeCi({ onKey: (code, pressed) => times.push([performance.now(), code, pressed]) });
+    __setCIForTest(ci, { timeScale: 1 });
+    __setAudioActivityForTest(null);
+    await speak('ABBA');
+    const keys = times.filter(([, code]) => code !== KEY_ENTER);
+    assert.equal(keys.length, 8);
+    for (let i = 0; i + 1 < keys.length; i++) {
+      const [t, , pressed] = keys[i];
+      const span = keys[i + 1][0] - t;
+      const min = pressed ? TYPING_CADENCE.holdMs : TYPING_CADENCE.gapMs;
+      // setTimeout may fire up to 1 ms early
+      assert.ok(span >= min - 1, `${pressed ? 'hold' : 'gap'} of ${span} ms`);
+    }
   });
 });
 
