@@ -230,13 +230,24 @@ describe('checkDeploy', () => {
     assertOneError(result.errors, `${BUNDLE_PATH} matches .assetsignore`);
   });
 
-  test('fails when .assetsignore uses syntax the guard cannot evaluate', () => {
-    const result = checkDeploy(makeDist({ '.assetsignore': `${ASSETS_IGNORE}!dos/.gitkeep\n` }),
-      { sourceDir: SOURCE_DIR });
-    assertOneError(result.errors, 'negation');
-    // Nothing counts as skipped, so the junk files fail as well.
-    assertOneError(result.errors, 'unexpected file would be uploaded: dos/.gitkeep');
-  });
+  // Wrangler skips the bundle for 'dos/**/' and uploads secret.txt for
+  // '**/**/secret.txt', so neither may pass.
+  for (const [pattern, error] of [
+    ['!dos/.gitkeep', 'negation'],
+    ['dos/**/', '"**/" at the end'],
+    ['**/**/secret.txt', '"**" twice in a row'],
+  ]) {
+    test(`fails when .assetsignore uses syntax the guard cannot evaluate: ${pattern}`, () => {
+      const result = checkDeploy(makeDist({
+        '.assetsignore': `${ASSETS_IGNORE}${pattern}\n`,
+        'secret.txt': 'secret',
+      }), { sourceDir: SOURCE_DIR });
+      assertOneError(result.errors, error);
+      // Nothing counts as skipped, so the junk files fail as well.
+      assertOneError(result.errors, 'unexpected file would be uploaded: dos/.gitkeep');
+      assertOneError(result.errors, 'unexpected file would be uploaded: secret.txt');
+    });
+  }
 
   test('fails on a symlink', { skip: process.platform === 'win32' }, () => {
     const dir = makeDist();
@@ -281,6 +292,9 @@ describe('compileAssetsIgnore', () => {
     ['a/**', 'a', false],
     ['a/**/z.txt', 'a/z.txt', true],
     ['a/**/z.txt', 'a/b/c/z.txt', true],
+    ['**/tmp/', 'deep/tmp/a.txt', true],
+    ['**/a/**', 'x/a/b', true],
+    ['**/a/**', 'a', false],
     ['index.html', 'index.htm', false],
     ['# comment', '# comment', false],
   ]) {
@@ -302,7 +316,9 @@ describe('compileAssetsIgnore', () => {
     }
   });
 
-  for (const pattern of ['!keep.txt', '[ab].txt', 'a\\ b', ' lead', 'a**b', 'a//b']) {
+  // The last five are '**' forms Wrangler reads differently from the guard
+  for (const pattern of ['!keep.txt', '[ab].txt', 'a\\ b', ' lead', 'a**b', 'a//b',
+    'dos/**/', '*/**/', '**/', '**/**/x', '/a/**/**/b']) {
     test(`reports unsupported syntax: "${pattern}"`, () => {
       const { ignores, errors } = compileAssetsIgnore(`${pattern}\n`);
       assert.equal(errors.length, 1);

@@ -26,9 +26,11 @@
  * .DS_Store files, into dist/. Without a matching rule they fail like any
  * other unexpected file. The guard reads the gitignore subset this project
  * uses (comments, '*', '?', '**', leading and trailing '/'), matching
- * case-insensitively as Wrangler does. Other syntax ('!' negation, '[...]'
- * classes, '\' escapes) is an error, so the guard never assumes a file is
- * skipped when Wrangler might upload it.
+ * case-insensitively as Wrangler does. Other syntax is an error, so the guard
+ * never assumes a file is skipped when Wrangler might upload it, or uploaded
+ * when Wrangler would skip it: '!' negation, '[...]' classes, '\' escapes,
+ * and two uses of '**' that Wrangler reads differently: two '**' segments in
+ * a row, and a pattern whose last segment is '**' followed by a '/'.
  *
  * Exit codes: 0 = OK, 1 = check failed, 2 = usage error.
  * No dependencies: Node.js built-ins only (zlib.crc32 needs Node 22.2+).
@@ -233,6 +235,13 @@ export function compileAssetsIgnore(text) {
     if (segments.some((segment) => segment !== '**' && segment.includes('**'))) {
       return unsupported('"**" inside a name');
     }
+    // Wrangler's matcher (the ignore package) reads these two forms differently:
+    // it needs at least one directory for "**/**/", and "dos/**/" skips the
+    // files under dos/ as well as its subdirectories.
+    if (segments.some((segment, i) => segment === '**' && segments[i + 1] === '**')) {
+      return unsupported('"**" twice in a row');
+    }
+    if (dirOnly && segments.at(-1) === '**') return unsupported('"**/" at the end');
 
     // A pattern with no inner slash matches a name at any depth.
     const anchored = rooted || segments.length > 1;
