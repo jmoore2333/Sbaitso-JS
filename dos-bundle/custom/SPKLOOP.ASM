@@ -2,6 +2,10 @@
 ; Uses already-loaded SBTALKER driver via INT 2F AX=FBFB
 ; Assemble: nasm -f bin -o SPKLOOP.COM SPKLOOP.ASM
 ; Usage: SBTALKER /dBLASTER then SPKLOOP
+;
+; There is deliberately no exit command: every line typed is spoken, so
+; text such as "SAY EXIT" can never end the speech loop for the session.
+; The loop runs until the emulator is stopped.
 
 org 100h
 
@@ -44,27 +48,10 @@ start:
     or al, al
     jz .main_loop          ; Empty input, loop again
 
-    ; Check for EXIT command
-    cmp al, 4              ; Length of "EXIT"
-    jne .not_exit
-    mov si, input_buffer+2
-    mov di, cmd_exit
-    mov cx, 4
-    call compare_strings
-    jz .do_exit
-
-.not_exit:
     ; Copy input text to SBTALKER buffer and speak
     call speak_text
 
     jmp .main_loop
-
-.do_exit:
-    mov dx, msg_goodbye
-    mov ah, 09h
-    int 21h
-    mov ax, 4C00h
-    int 21h
 
 .no_driver:
     mov dx, msg_error
@@ -160,57 +147,6 @@ speak_text:
     ret
 
 ; ================================================================
-; compare_strings - Compare SI and DI for CX bytes (case insensitive)
-; Returns: ZF=1 if equal
-; ================================================================
-compare_strings:
-    push ax
-    push bx
-    push cx
-    push si
-    push di
-
-.cmp_loop:
-    lodsb                  ; Get char from SI
-    ; Convert to uppercase
-    cmp al, 'a'
-    jb .no_upper1
-    cmp al, 'z'
-    ja .no_upper1
-    sub al, 32
-.no_upper1:
-    mov bl, al
-
-    mov al, [di]
-    inc di
-    ; Convert to uppercase
-    cmp al, 'a'
-    jb .no_upper2
-    cmp al, 'z'
-    ja .no_upper2
-    sub al, 32
-.no_upper2:
-
-    cmp al, bl
-    jne .not_equal
-    loop .cmp_loop
-
-    ; Equal
-    xor ax, ax             ; Set ZF=1
-    jmp .cmp_done
-
-.not_equal:
-    or ax, 1               ; Clear ZF
-
-.cmp_done:
-    pop di
-    pop si
-    pop cx
-    pop bx
-    pop ax
-    ret
-
-; ================================================================
 ; Data Section
 ; ================================================================
 section .data
@@ -218,16 +154,13 @@ section .data
 msg_banner:     db '=================================', 13, 10
                 db '  Dr. Sbaitso Speech Interface', 13, 10
                 db '=================================', 13, 10
-                db 'Type text and press Enter to speak', 13, 10
-                db 'Type EXIT to quit', 13, 10, 13, 10, '$'
+                db 'Type text and press Enter to speak', 13, 10, 13, 10, '$'
 msg_found:      db 'SBTALKER driver found!', 13, 10, '$'
 msg_ready:      db 'Ready. Type something to speak:', 13, 10, 13, 10, '$'
 msg_prompt:     db '> $'
 msg_newline:    db 13, 10, '$'
 msg_error:      db 'ERROR: SBTALKER not loaded!', 13, 10
                 db 'Run: SBTALKER /dBLASTER first', 13, 10, '$'
-msg_goodbye:    db 'Goodbye!', 13, 10, '$'
-cmd_exit:       db 'EXIT'
 
 ; DOS buffered input: byte 0 = max length, byte 1 = actual length, bytes 2+ = text
 input_buffer:   db 254          ; Max length

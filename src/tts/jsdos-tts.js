@@ -5,196 +5,694 @@
  * for 100% authentic Dr. Sbaitso voice synthesis.
  *
  * Uses JS-DOS v8 API with event-based CI access.
+ *
+ * Text reaches DOS only through the command interface (ci.sendKeyEvent).
+ * No DOM keyboard events are dispatched: js-dos unlocks its AudioContext on
+ * the first document keydown, and a synthetic one would use up that one-shot
+ * listener without user activation, leaving keyboard-only users silent.
+ *
+ * The pure helpers (normalizeForSbtalker, toKeySequence, chunkLine,
+ * planUtterance, estimateSpeechDuration) touch no browser APIs and are
+ * unit-tested in Node.
  */
 
-let dosCI = null;  // Command interface
-let isReady = false;
-let isInitializing = false;
-let speakQueue = [];
-let onReadyCallbacks = [];
+import { BUNDLE_URL, JSDOS_PATH_PREFIX } from './jsdos-config.js';
+
+// ================================================================
+// Key codes and limits
+// ================================================================
+
+/** js-dos key code for Enter (GLFW numbering, js-dos KBD_enter). */
+export const KEY_ENTER = 257;
+
+/** js-dos key code for the left Shift key (js-dos KBD_leftshift). */
+export const KEY_LEFT_SHIFT = 340;
+
+/**
+ * Longest line typed into SPKLOOP. Its DOS buffer holds 253 characters and
+ * DOS beeps (blocking later replies) for every key past that; 200 leaves room.
+ */
+export const MAX_LINE_CHARS = 200;
+
+/**
+ * Most characters spoken per speak() call, or per reply when follow-up lines
+ * pass { continuation: true }. At ~100 ms per character this caps one reply
+ * at roughly a minute of speech, so a giant paste cannot lock the UI for
+ * minutes. The longest canned reply (HELP page 1, 566 chars) fits.
+ */
+export const MAX_SPOKEN_CHARS = 600;
+
+// Typing cadence (ms). Plain keys keep the 20/30 cadence the bridge has
+// always used; Shift gets its own settle time on each side of the key.
+const KEY_HOLD_MS = 20;
+const KEY_GAP_MS = 30;
+const SHIFT_SETTLE_MS = 20;
+const ENTER_HOLD_MS = 50;
+const ENTER_GAP_MS = 100;
+
+// Speech-length model (ms), see estimateSpeechDuration().
+const SPEECH_OVERHEAD_MS = 300;
+const MS_PER_CHAR = 100;
+const MS_PER_DIGIT = 600;
+const MS_PER_COMMA = 250;
+const MS_PER_ELLIPSIS = 400;
+const MIN_SPEECH_MS = 500;
+
+// Symbols SBTALKER reads aloud as words, with their cost (replaces
+// MS_PER_CHAR). Measured from Enter to end of audio for each symbol on its
+// own: '@' 0.3 s up to '^' 1.3 s. '$' is silent alone but lengthens an amount
+// such as "$5". Every other symbol is silent, so it keeps the prose rate.
+const SPOKEN_SYMBOL_MS = new Map([
+  ['"', 500], ['#', 600], ['$', 500], ['%', 600], ['&', 500], ['(', 1100],
+  [')', 1000], ['*', 600], ['+', 500], ['=', 600], ['@', 400], ['^', 1300],
+]);
+
+const CI_TIMEOUT_MS = 30000;
+const BOOT_SETTLE_MS = 5000;
+const EXIT_TIMEOUT_MS = 3000;
+
+// ================================================================
+// Text -> keystrokes (pure)
+// ================================================================
+
+/**
+ * @typedef {Object} KeyStroke
+ * @property {number} code - js-dos key code (always < 128)
+ * @property {boolean} shift - Hold Shift while pressing the key
+ */
+
+// US layout. Shifted characters are typed as Shift + the base key.
+const UNSHIFTED_KEYS = {
+  ' ': 32, "'": 39, ',': 44, '-': 45, '.': 46, '/': 47,
+  ';': 59, '=': 61, '[': 91, '\\': 92, ']': 93, '`': 96,
+};
+const SHIFTED_KEYS = {
+  '!': 49, '@': 50, '#': 51, '$': 52, '%': 53, '^': 54, '&': 55,
+  '*': 56, '(': 57, ')': 48, '_': 45, '+': 61, '{': 91, '}': 93,
+  '|': 92, ':': 59, '"': 39, '<': 44, '>': 46, '?': 47, '~': 96,
+};
+
+/** Every printable ASCII character -> the keystroke that types it. */
+const KEY_TABLE = (() => {
+  const table = new Map();
+  for (let i = 0; i < 26; i++) {
+    // Letters are sent unshifted, exactly as before; SBTALKER is case-blind.
+    const stroke = Object.freeze({ code: 65 + i, shift: false });
+    table.set(String.fromCharCode(65 + i), stroke);
+    table.set(String.fromCharCode(97 + i), stroke);
+  }
+  for (let i = 0; i <= 9; i++) {
+    table.set(String(i), Object.freeze({ code: 48 + i, shift: false }));
+  }
+  for (const [char, code] of Object.entries(UNSHIFTED_KEYS)) {
+    table.set(char, Object.freeze({ code, shift: false }));
+  }
+  for (const [char, code] of Object.entries(SHIFTED_KEYS)) {
+    table.set(char, Object.freeze({ code, shift: true }));
+  }
+  return table;
+})();
+
+// Typography that NFKD leaves alone, mapped to what SBTALKER can read.
+const TYPOGRAPHY = [
+  [/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'"],
+  [/[\u201C\u201D\u201E\u201F\u2033\u2036\u00AB\u00BB]/g, '"'],
+  [/\u2026/g, '...'],
+  [/\s*[\u2012\u2013\u2014\u2015]\s*/g, ', '],
+  [/[\u2010\u2011\u2212]/g, '-'],
+];
+
+// Latin letters that NFKD does not decompose (sharp s, ae, oe, o/l/d with
+// stroke, eth, thorn, dotless i).
+const TRANSLITERATIONS = {
+  '\u00DF': 'ss',
+  '\u00E6': 'ae', '\u00C6': 'AE', '\u0153': 'oe', '\u0152': 'OE', '\u00F8': 'o', '\u00D8': 'O',
+  '\u0142': 'l', '\u0141': 'L', '\u0111': 'd', '\u0110': 'D', '\u00F0': 'd', '\u00D0': 'D',
+  '\u00FE': 'th', '\u00DE': 'TH', '\u0131': 'i',
+};
+
+/**
+ * Reduce arbitrary text to what can be typed into SPKLOOP: uppercase
+ * printable ASCII, one spoken line per '\n'. Accents are stripped (NFKD),
+ * curly quotes become straight, en/em dashes become ', ', the ellipsis
+ * character becomes '...', and anything else without a key is dropped.
+ *
+ * @param {*} text - Text to normalize (null/undefined -> '')
+ * @returns {string} Normalized text; lines are trimmed with single spaces
+ */
+export function normalizeForSbtalker(text) {
+  if (text === null || text === undefined) return '';
+  let s = String(text);
+  for (const [pattern, replacement] of TYPOGRAPHY) {
+    s = s.replace(pattern, replacement);
+  }
+  s = s.normalize('NFKD').replace(/\p{M}/gu, '').replace(/\u2044/g, '/');
+  s = s.replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n').replace(/[^\S\n]+/g, ' ');
+  s = s.replace(/[^\x00-\x7F]/g, (char) => TRANSLITERATIONS[char] || '');
+  s = s.toUpperCase();
+  s = Array.from(s).filter((char) => char === '\n' || KEY_TABLE.has(char)).join('');
+  return s
+    .split('\n')
+    .map((line) => line.replace(/ {2,}/g, ' ').trim())
+    .join('\n');
+}
+
+/**
+ * Map text to keystrokes, one per typeable character. Characters without a
+ * key (including '\n'; lines are typed separately) are dropped, so no code
+ * derived from the text can reach the emulator's special keys (>= 256).
+ * Callers normally pass normalizeForSbtalker() output.
+ *
+ * @param {string} text
+ * @returns {KeyStroke[]}
+ */
+export function toKeySequence(text) {
+  const strokes = [];
+  for (const char of String(text ?? '')) {
+    const stroke = KEY_TABLE.get(char);
+    if (stroke) strokes.push(stroke);
+  }
+  return strokes;
+}
+
+/**
+ * Split a line into chunks of at most maxChars, breaking at the last space
+ * (dropped) or comma (kept) that fits, or hard-splitting a word that is
+ * longer than maxChars. No non-space character is lost.
+ *
+ * @param {string} line
+ * @param {number} [maxChars=MAX_LINE_CHARS]
+ * @returns {string[]} Trimmed, non-empty chunks in speaking order
+ */
+export function chunkLine(line, maxChars = MAX_LINE_CHARS) {
+  const chunks = [];
+  let rest = String(line ?? '').trim();
+  while (rest.length > maxChars) {
+    const space = rest.lastIndexOf(' ', maxChars);
+    const comma = rest.lastIndexOf(',', maxChars - 1);
+    let cut = maxChars;
+    if (comma >= 0 && comma + 1 > space) {
+      cut = comma + 1;
+    } else if (space > 0) {
+      cut = space;
+    }
+    const chunk = rest.slice(0, cut).trim();
+    if (chunk) chunks.push(chunk);
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+/**
+ * Never send a line that is exactly EXIT: an older SPKLOOP.COM (e.g. a
+ * cached bundle) quits on that, ending speech for the session.
+ *
+ * @param {string} line
+ * @returns {string} The line, with '.' appended if it reads EXIT
+ */
+export function guardExit(line) {
+  const trimmed = String(line ?? '').trim();
+  return /^exit$/i.test(trimmed) ? trimmed + '.' : line;
+}
+
+/**
+ * Cut a line to at most maxChars, at a word boundary when there is one.
+ * @param {string} line
+ * @param {number} maxChars
+ * @returns {string}
+ */
+function truncateAtWord(line, maxChars) {
+  if (line.length <= maxChars) return line;
+  const space = line.lastIndexOf(' ', maxChars);
+  return (space > 0 ? line.slice(0, space) : line.slice(0, maxChars)).trim();
+}
+
+/**
+ * Plan what one speak() call types into SPKLOOP: normalized, non-empty
+ * lines, each split to MAX_LINE_CHARS, capped at `budget` characters in
+ * total, with no line reading EXIT.
+ *
+ * @param {*} text - Text to speak; may contain several lines
+ * @param {number} [budget=MAX_SPOKEN_CHARS] - Characters still allowed
+ * @returns {{lines: string[], used: number, truncated: boolean}}
+ *   lines to type in order, characters of budget consumed, and whether
+ *   text was cut to fit the budget
+ */
+export function planUtterance(text, budget = MAX_SPOKEN_CHARS) {
+  const lines = [];
+  let used = 0;
+  let truncated = false;
+  for (const fullLine of normalizeForSbtalker(text).split('\n')) {
+    if (!fullLine) continue;
+    const remaining = budget - used;
+    if (remaining <= 0) {
+      truncated = true;
+      break;
+    }
+    let line = fullLine;
+    if (line.length > remaining) {
+      line = truncateAtWord(line, remaining);
+      truncated = true;
+    }
+    for (const chunk of chunkLine(line)) {
+      lines.push(guardExit(chunk));
+    }
+    used += line.length;
+    if (truncated) break;
+  }
+  return { lines, used, truncated };
+}
+
+/**
+ * Estimate how long SBTALKER takes to speak one line, measured from Enter.
+ * Open-loop: nothing reports when speech ends, so this errs long. If it runs
+ * short, SPKLOOP is still inside the speak call while the next line is typed;
+ * the BIOS buffer holds only 15 keys and the rest of that line is lost.
+ * Prose runs ~100 ms per character; digits are read one by one at
+ * ~0.5-0.6 s each; symbols SBTALKER reads aloud, such as '(' and '%', cost
+ * up to ~1.3 s; commas and '...' add pauses.
+ *
+ * @param {string} text - Line being spoken
+ * @returns {number} Estimated duration in milliseconds
+ */
+export function estimateSpeechDuration(text) {
+  const s = String(text ?? '');
+  let ms = SPEECH_OVERHEAD_MS;
+  for (const char of s) {
+    if (char >= '0' && char <= '9') ms += MS_PER_DIGIT;
+    else ms += SPOKEN_SYMBOL_MS.get(char) ?? MS_PER_CHAR;
+  }
+  ms += (s.match(/,/g) || []).length * MS_PER_COMMA;
+  ms += (s.match(/\.{2,}/g) || []).length * MS_PER_ELLIPSIS;
+  return Math.max(MIN_SPEECH_MS, ms);
+}
+
+// ================================================================
+// Runtime state
+// ================================================================
+
+let dosCI = null;      // js-dos command interface
+let dosProps = null;   // Value returned by Dos(), used for stop()
+let container = null;  // Hidden element hosting DOSBox
+/** @type {'idle'|'initializing'|'ready'|'failed'|'shutdown'} */
+let status = 'idle';
+let initGeneration = 0; // Bumped by every init and shutdown; stale boots bail out
+let initPromise = null;
+let shutdownPromise = null;
+let readyWaiters = [];
+let speakChain = Promise.resolve();
+let replyBudget = MAX_SPOKEN_CHARS;
+let timeScale = 1;     // Test hook: 0 makes every wait immediate
+const pendingWaits = new Set(); // Finishers of waits that shutdown cuts short
+
+/**
+ * Utility delay function
+ * @param {number} ms
+ * @returns {Promise<void>}
+ */
+function delay(ms) {
+  const scaled = ms * timeScale;
+  if (scaled <= 0) return Promise.resolve(); // tests only (timeScale 0)
+  return new Promise((resolve) => setTimeout(resolve, scaled));
+}
+
+/**
+ * Run a teardown step, giving up on it after EXIT_TIMEOUT_MS. Errors
+ * (synchronous or not) are logged, never thrown.
+ * @param {function(): *} step
+ * @returns {Promise<void>}
+ */
+async function teardownStep(step) {
+  let timer;
+  try {
+    await Promise.race([
+      Promise.resolve().then(step),
+      new Promise((resolve) => { timer = setTimeout(resolve, EXIT_TIMEOUT_MS); }),
+    ]);
+  } catch (error) {
+    console.warn('[JS-DOS TTS] Shutdown error:', error);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Exit the emulator and unmount the js-dos player.
+ * @param {Object|null} ci - Command interface (ci.exit() stops DOSBox)
+ * @param {Object|null} props - Dos() result (stop() also removes its
+ *   keyboard listeners and closes its AudioContext)
+ * @param {HTMLElement|null} element - Container to remove afterwards
+ * @returns {Promise<void>}
+ */
+async function teardown(ci, props, element) {
+  if (ci && typeof ci.exit === 'function') {
+    await teardownStep(() => ci.exit());
+  }
+  if (props && typeof props.stop === 'function') {
+    await teardownStep(() => props.stop());
+  }
+  if (element) element.remove();
+}
+
+/** @returns {Document|null} The document, or null outside a browser. */
+function getDocument() {
+  return typeof document === 'undefined' ? null : document;
+}
+
+/**
+ * Resolve once the page is visible: immediately if it already is (or
+ * outside a browser), otherwise on the next visibilitychange to visible.
+ * @returns {Promise<void>}
+ */
+export function waitUntilVisible() {
+  const doc = getDocument();
+  if (!doc || !doc.hidden) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      doc.removeEventListener('visibilitychange', onChange);
+      pendingWaits.delete(finish);
+      resolve();
+    };
+    const onChange = () => {
+      if (!doc.hidden) finish();
+    };
+    doc.addEventListener('visibilitychange', onChange);
+    pendingWaits.add(finish);
+  });
+}
+
+/**
+ * Wait until ms of *visible* time has passed. js-dos pauses the emulator
+ * while the page is hidden, which pauses SBTALKER mid-sentence, so the
+ * speech clock has to stop with it. Outside a browser this is a plain delay.
+ * shutdownTTS() ends pending waits early.
+ * @param {number} ms
+ * @returns {Promise<void>}
+ */
+export function visibleDelay(ms) {
+  const doc = getDocument();
+  const isHidden = () => Boolean(doc && doc.hidden);
+  return new Promise((resolve) => {
+    let remaining = Math.max(0, ms * timeScale);
+    let timer = null;
+    let startedAt = 0;
+    const finish = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      if (doc) doc.removeEventListener('visibilitychange', onChange);
+      pendingWaits.delete(finish);
+      resolve();
+    };
+    const start = () => {
+      startedAt = Date.now();
+      timer = setTimeout(finish, remaining);
+    };
+    const onChange = () => {
+      if (isHidden() && timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+        remaining = Math.max(0, remaining - (Date.now() - startedAt));
+      } else if (!isHidden() && timer === null) {
+        start();
+      }
+    };
+    if (doc) doc.addEventListener('visibilitychange', onChange);
+    pendingWaits.add(finish);
+    if (!isHidden()) start();
+  });
+}
+
+/** Resolve everyone waiting for readiness. */
+function settleReadyWaiters(ok) {
+  const waiters = readyWaiters;
+  readyWaiters = [];
+  waiters.forEach((resolve) => resolve(ok));
+}
+
+// ================================================================
+// Lifecycle
+// ================================================================
 
 /**
  * Initialize JS-DOS with SPKLOOP
  * @returns {Promise<boolean>} True if initialization successful
  */
-export async function initTTS() {
-  if (isReady) return true;
-  if (isInitializing) {
-    // Wait for existing initialization
-    return new Promise(resolve => {
-      onReadyCallbacks.push(resolve);
-    });
-  }
+export function initTTS() {
+  if (status === 'ready') return Promise.resolve(true);
+  if (status === 'initializing') return initPromise;
+  status = 'initializing';
+  shutdownPromise = null;
+  initPromise = startEmulator(++initGeneration);
+  return initPromise;
+}
 
-  isInitializing = true;
+/**
+ * Boot the hidden DOSBox and wait for SPKLOOP.
+ * @param {number} generation - initGeneration this boot belongs to
+ * @returns {Promise<boolean>}
+ */
+async function startEmulator(generation) {
+  // False once shutdownTTS() (or a newer init) has superseded this boot
+  const isCurrent = () => generation === initGeneration && status === 'initializing';
+  let ci = null;
+  let props = null;
+  let element = null;
+
   console.log('[JS-DOS TTS] Initializing...');
-
   try {
     // Wait for Dos to be available (loaded from CDN)
     if (typeof Dos === 'undefined') {
       throw new Error('JS-DOS library not loaded');
     }
 
-    // Create container for DOSBox (hidden - runs in background)
-    const container = document.createElement('div');
-    container.id = 'dos-container';
     // Hidden but still functional - DOSBox needs some size to render
-    container.style.cssText = 'position:fixed;bottom:0;right:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;';
-    document.body.appendChild(container);
-
-    console.log('[JS-DOS TTS] Creating DOSBox instance...');
+    element = document.createElement('div');
+    element.id = 'dos-container';
+    element.style.cssText = 'position:fixed;bottom:0;right:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;';
+    document.body.appendChild(element);
+    container = element;
 
     // Wait for CI to be ready via event
-    const ci = await new Promise((resolve, reject) => {
+    ci = await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         reject(new Error('JS-DOS CI timeout'));
-      }, 30000);
+      }, CI_TIMEOUT_MS);
 
-      Dos(container, {
-        url: '/dos/sbaitso-v2.jsdos',
+      props = Dos(element, {
+        url: BUNDLE_URL,
+        pathPrefix: JSDOS_PATH_PREFIX,
         autoStart: true,
         onEvent: (event, ciArg) => {
-          console.log('[JS-DOS TTS] Event:', event);
           if (event === 'ci-ready') {
             clearTimeout(timeout);
             resolve(ciArg);
           }
-        }
+        },
       });
+      dosProps = props;
     });
 
-    dosCI = ci;
-    console.log('[JS-DOS TTS] DOSBox CI ready');
-
-    // Ensure audio is unmuted
-    if (typeof dosCI.unmute === 'function') {
-      dosCI.unmute();
-      console.log('[JS-DOS TTS] Audio unmuted');
+    if (!isCurrent()) {
+      // shutdownTTS() ran while DOSBox was booting; it may not have seen ci
+      await teardown(ci, null, null);
+      return false;
     }
 
-    // The dosbox.conf autoexec runs SBTALKER and SPKLOOP automatically
-    // Wait for SBTALKER to load and SPKLOOP to be ready
-    console.log('[JS-DOS TTS] Waiting for SBTALKER and SPKLOOP to initialize...');
-    await delay(5000);
+    dosCI = ci;
+    if (typeof dosCI.unmute === 'function') {
+      dosCI.unmute();
+    }
 
-    isReady = true;
-    isInitializing = false;
-    console.log('[JS-DOS TTS] Ready!');
+    // dosbox.conf's autoexec starts SBTALKER and SPKLOOP; give them time
+    console.log('[JS-DOS TTS] DOSBox running, waiting for SBTALKER and SPKLOOP...');
+    await visibleDelay(BOOT_SETTLE_MS);
+    if (!isCurrent()) return false;
 
-    // Notify any waiting callers
-    onReadyCallbacks.forEach(cb => cb(true));
-    onReadyCallbacks = [];
-
-    // Process any queued speak requests
-    processQueue();
-
+    status = 'ready';
+    console.log('[JS-DOS TTS] Ready');
+    settleReadyWaiters(true);
     return true;
   } catch (error) {
+    if (!isCurrent()) return false;
     console.error('[JS-DOS TTS] Initialization failed:', error);
-    isInitializing = false;
-    onReadyCallbacks.forEach(cb => cb(false));
-    onReadyCallbacks = [];
+    status = 'failed';
+    dosCI = null;
+    dosProps = null;
+    container = null;
+    settleReadyWaiters(false);
+    // Don't leave a half-booted DOSBox running behind the fallback voice
+    await teardown(ci, props, element);
     return false;
   }
 }
 
 /**
- * Send raw keystrokes to DOSBox (internal)
- * Uses sendKeyEvent (key down + key up) which was confirmed working for text
+ * Stop the hidden DOSBox for good (an idle emulator at cycles=max keeps a
+ * CPU core busy). Exits the emulator, tears down the js-dos player, marks
+ * TTS not ready and makes pending and later speak() calls resolve without
+ * speaking. Idempotent. initTTS() may be called again afterwards.
+ *
+ * @returns {Promise<void>} Resolves when teardown finished or timed out
  */
-async function sendKeysRaw(text) {
-  if (!dosCI) {
-    console.error('[JS-DOS TTS] dosCI not available');
-    return;
+export function shutdownTTS() {
+  if (status === 'shutdown') return shutdownPromise || Promise.resolve();
+
+  const ci = dosCI;
+  const props = dosProps;
+  const element = container;
+  const wasActive = status === 'ready' || status === 'initializing';
+  dosCI = null;
+  dosProps = null;
+  container = null;
+  status = 'shutdown';
+  initGeneration++;
+  settleReadyWaiters(false);
+  [...pendingWaits].forEach((finish) => finish());
+
+  shutdownPromise = teardown(ci, props, element).then(() => {
+    if (wasActive) console.log('[JS-DOS TTS] Shut down');
+  });
+  return shutdownPromise;
+}
+
+/**
+ * Check if TTS is ready
+ * @returns {boolean}
+ */
+export function isTTSReady() {
+  return status === 'ready';
+}
+
+/**
+ * Wait for TTS to be ready
+ * @returns {Promise<boolean>} False if initialization failed or was shut down
+ */
+export function waitForReady() {
+  if (status === 'ready') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    readyWaiters.push(resolve);
+  });
+}
+
+/**
+ * Readiness for a speak() call: waits through boot (or until initTTS() is
+ * called), but gives up at once after a failed init or a shutdown.
+ * @returns {Promise<boolean>}
+ */
+function whenReadyToSpeak() {
+  if (status === 'ready') return Promise.resolve(true);
+  if (status === 'idle' || status === 'initializing') return waitForReady();
+  return Promise.resolve(false);
+}
+
+// ================================================================
+// Speaking
+// ================================================================
+
+/**
+ * Send one key event straight to the emulator.
+ * @param {number} code
+ * @param {boolean} pressed
+ */
+function sendKey(code, pressed) {
+  if (dosCI) dosCI.sendKeyEvent(code, pressed);
+}
+
+/**
+ * Type one character: Shift down, key down/up, Shift up when needed.
+ * @param {KeyStroke} stroke
+ */
+async function typeStroke({ code, shift }) {
+  if (shift) {
+    sendKey(KEY_LEFT_SHIFT, true);
+    await delay(SHIFT_SETTLE_MS);
   }
-
-  // Log available methods for debugging
-  console.log('[JS-DOS TTS] CI methods:', Object.keys(dosCI).filter(k => typeof dosCI[k] === 'function'));
-
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-
-    if (char === '\r' || char === '\n') {
-      // Enter key - dispatch actual DOM KeyboardEvent to canvas
-      // CI methods don't work for Enter, but DOM events do!
-      console.log('[JS-DOS TTS] Sending Enter key via DOM event...');
-
-      const canvas = document.querySelector('#dos-container canvas');
-      if (canvas) {
-        const enterDown = new KeyboardEvent('keydown', {
-          key: 'Enter',
-          code: 'Enter',
-          keyCode: 13,
-          which: 13,
-          bubbles: true,
-          cancelable: true
-        });
-        canvas.dispatchEvent(enterDown);
-
-        await delay(50);
-
-        const enterUp = new KeyboardEvent('keyup', {
-          key: 'Enter',
-          code: 'Enter',
-          keyCode: 13,
-          which: 13,
-          bubbles: true,
-          cancelable: true
-        });
-        canvas.dispatchEvent(enterUp);
-
-        console.log('[JS-DOS TTS] Enter key dispatched to canvas');
-        await delay(100);
-      } else {
-        console.error('[JS-DOS TTS] Canvas not found for Enter key');
-      }
-    } else {
-      // For regular characters, use sendKeyEvent (confirmed working)
-      const code = char.toUpperCase().charCodeAt(0);
-      if (typeof dosCI.sendKeyEvent === 'function') {
-        dosCI.sendKeyEvent(code, true);  // key down
-        await delay(20);
-        dosCI.sendKeyEvent(code, false); // key up
-        await delay(30);
-      } else {
-        console.error('[JS-DOS TTS] sendKeyEvent not available!');
-      }
+  try {
+    sendKey(code, true);
+    await delay(KEY_HOLD_MS);
+    sendKey(code, false);
+  } finally {
+    if (shift) {
+      await delay(SHIFT_SETTLE_MS);
+      sendKey(KEY_LEFT_SHIFT, false);
     }
   }
+  await delay(KEY_GAP_MS);
+}
 
-  console.log('[JS-DOS TTS] Keystrokes sent, waiting for speech...');
+/**
+ * Type one line into SPKLOOP and press Enter. Never types while the page
+ * is hidden (js-dos pauses the emulator then).
+ * @param {string} line - At most MAX_LINE_CHARS printable ASCII characters
+ */
+async function typeLine(line) {
+  for (const stroke of toKeySequence(line)) {
+    await waitUntilVisible();
+    if (status !== 'ready') return;
+    await typeStroke(stroke);
+  }
+  await waitUntilVisible();
+  if (status !== 'ready') return;
+  sendKey(KEY_ENTER, true);
+  await delay(ENTER_HOLD_MS);
+  sendKey(KEY_ENTER, false);
+  await delay(ENTER_GAP_MS);
+}
+
+/**
+ * Speak one queued request (runs only when the previous one finished).
+ * @param {*} text
+ * @param {{continuation?: boolean}} options
+ */
+async function speakNow(text, options) {
+  if (!(options && options.continuation)) {
+    replyBudget = MAX_SPOKEN_CHARS;
+  }
+  if (!(await whenReadyToSpeak())) return;
+
+  const plan = planUtterance(text, replyBudget);
+  replyBudget -= plan.used;
+  if (plan.truncated) {
+    console.warn(`[JS-DOS TTS] Reply longer than ${MAX_SPOKEN_CHARS} characters; speaking the start only`);
+  }
+
+  for (const line of plan.lines) {
+    if (status !== 'ready') return;
+    await typeLine(line);
+    if (status !== 'ready') return; // shut down mid-line
+    await visibleDelay(estimateSpeechDuration(line));
+  }
 }
 
 /**
  * Speak text using SBTALKER
+ *
+ * Calls are strictly sequential: a call made while another is in flight
+ * (or before TTS is ready) waits its turn, so keystrokes never interleave.
+ * A failed call rejects its own promise without blocking later calls.
+ *
+ * Multi-line text is spoken line by line. Lines longer than MAX_LINE_CHARS
+ * are split, and at most MAX_SPOKEN_CHARS characters are spoken per call.
+ *
  * @param {string} text - Text to speak
- * @returns {Promise<void>} Resolves when speech starts (not when it ends)
+ * @param {Object} [options]
+ * @param {boolean} [options.continuation=false] - This text continues the
+ *   previous call's reply (e.g. its next line), so it shares that reply's
+ *   MAX_SPOKEN_CHARS budget instead of starting a fresh one
+ * @returns {Promise<void>} Resolves when the speech should have finished
  */
-export async function speak(text) {
-  if (!text || text.trim() === '') return;
-
-  if (!isReady) {
-    console.log('[JS-DOS TTS] Queuing:', text);
-    speakQueue.push(text);
-    return;
-  }
-
-  // Clean and uppercase the text (SBTALKER expects uppercase)
-  const cleanText = text.trim().toUpperCase();
-
-  console.log('[JS-DOS TTS] Speaking:', cleanText);
-
-  // Send text to SPKLOOP which will call SBTALKER
-  await sendKeysRaw(cleanText + '\r');
-
-  // Estimate speech duration and wait
-  const duration = estimateSpeechDuration(cleanText);
-  await delay(duration);
+export function speak(text, options = {}) {
+  const task = speakChain.then(() => speakNow(text, options));
+  // The caller sees the rejection; the chain itself must keep going
+  speakChain = task.catch(() => {});
+  return task;
 }
 
 /**
  * Speak text character by character (for name entry)
  * @param {string} char - Single character to speak
+ * @returns {Promise<void>}
  */
 export async function speakChar(char) {
   if (!char || char.length === 0) return;
@@ -203,51 +701,43 @@ export async function speakChar(char) {
   await speak(char);
 }
 
+// ================================================================
+// Test hooks (not used by the app)
+// ================================================================
+
 /**
- * Estimate how long SBTALKER will take to speak text
- * @param {string} text - Text being spoken
- * @returns {number} Estimated duration in milliseconds
+ * Reset all module state (status 'idle', empty queue, real timing).
+ * Pending waits and readiness waiters are released.
  */
-function estimateSpeechDuration(text) {
-  // SBTALKER speaks at roughly 100ms per character
-  // Plus some overhead for processing
-  return Math.max(500, text.length * 100 + 300);
+export function __resetForTest() {
+  settleReadyWaiters(false);
+  [...pendingWaits].forEach((finish) => finish());
+  dosCI = null;
+  dosProps = null;
+  container = null;
+  status = 'idle';
+  initGeneration++;
+  initPromise = null;
+  shutdownPromise = null;
+  speakChain = Promise.resolve();
+  replyBudget = MAX_SPOKEN_CHARS;
+  timeScale = 1;
 }
 
 /**
- * Process queued speak requests
+ * Use a fake command interface instead of booting js-dos, and mark TTS
+ * ready (releasing calls queued before ready).
+ *
+ * @param {{sendKeyEvent: function(number, boolean): void, exit?: function(): Promise<void>}} ci
+ * @param {Object} [options]
+ * @param {number} [options.timeScale=0] - Multiplier for every wait; 0 runs
+ *   at full speed while keeping each wait asynchronous
  */
-async function processQueue() {
-  while (speakQueue.length > 0 && isReady) {
-    const text = speakQueue.shift();
-    await speak(text);
-  }
+export function __setCIForTest(ci, { timeScale: scale = 0 } = {}) {
+  dosCI = ci;
+  timeScale = scale;
+  status = 'ready';
+  settleReadyWaiters(true);
 }
 
-/**
- * Check if TTS is ready
- * @returns {boolean}
- */
-export function isTTSReady() {
-  return isReady;
-}
-
-/**
- * Wait for TTS to be ready
- * @returns {Promise<boolean>}
- */
-export function waitForReady() {
-  if (isReady) return Promise.resolve(true);
-  return new Promise(resolve => {
-    onReadyCallbacks.push(resolve);
-  });
-}
-
-/**
- * Utility delay function
- */
-function delay(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-export default { initTTS, speak, speakChar, isTTSReady, waitForReady };
+export default { initTTS, speak, speakChar, isTTSReady, waitForReady, shutdownTTS };
