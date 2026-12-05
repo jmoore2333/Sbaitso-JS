@@ -232,8 +232,9 @@ const REFLECTIONS = {
   "YOU'D": "I'D",
 };
 
-// Context for "YOU": a subject ("YOU ARE", "DO YOU", "THINK YOU") becomes "I",
-// an object ("I LOVE YOU", "ANGRY AT YOU") becomes "ME".
+// Context for "YOU": a subject ("YOU ARE", "DO YOU", "THE WAY YOU TALK")
+// becomes "I", an object ("I LOVE YOU", "ANGRY AT YOU", "I LIKE YOU A LOT")
+// becomes "ME".
 //
 // In a question these auxiliaries come before their subject, so a "YOU" after
 // them is the subject even at the end of a clause: "HOW OLD ARE YOU" ->
@@ -248,39 +249,174 @@ const INVERTING = new Set([
 const PERFECT = new Set(['HAVE', "HAVEN'T", 'HAD', "HADN'T"]);
 // AM and WAS never invert with "YOU": "IT WAS YOU" -> "IT WAS ME".
 const AUXILIARIES = new Set([...INVERTING, ...PERFECT, 'AM', 'WAS']);
-// An auxiliary right after one of these is a statement, not a question, so a
-// "YOU" after it is an object: "I HAVE YOU TO THANK", "I DID YOU A FAVOR".
-const SUBJECT_PRONOUNS = new Set(['I', 'WE', 'THEY', 'HE', 'SHE', 'IT']);
+const SUBJECT_PRONOUNS = new Set(['I', 'YOU', 'WE', 'THEY', 'HE', 'SHE', 'IT']);
 const CLAUSE_STARTERS = new Set([
   'AND', 'BUT', 'OR', 'SO', 'IF', 'WHEN', 'BECAUSE', 'THAT', 'WHY', 'HOW',
-  'WHAT', 'WHERE', 'WHO', 'THINK', 'KNOW', 'BELIEVE', 'FEEL', 'HOPE', 'WISH',
-  'GUESS',
+  'WHAT', 'WHERE', 'WHO',
+]);
+// Question words that can lead a phrase before the auxiliary: "HOW LONG HAVE
+// YOU", "WHAT ELSE HAVE YOU", "WHICH ONE HAD YOU".
+const QUESTION_WORDS = new Set(['HOW', 'WHAT', 'WHICH', 'WHOSE', 'WHO', 'WHOM']);
+// Prepositions and verbs whose object "YOU" is even when more words follow:
+// "WITH YOU I AM HAPPY", "I SAW YOU LEAVE", and HAVE and DO when they are not
+// a question's auxiliary: "I HAD YOU FIRED", "I DID YOU A FAVOR".
+const OBJECT_TAKERS = new Set([
+  'ABOUT', 'AGAINST', 'AMONG', 'AT', 'BEHIND', 'BESIDE', 'BETWEEN', 'BY',
+  'EXCEPT', 'FOR', 'FROM', 'IN', 'INTO', 'LIKE', 'NEAR', 'OF', 'ON', 'ONTO',
+  'TO', 'TOWARD', 'TOWARDS', 'UNLIKE', 'UPON', 'WITH', 'WITHOUT',
+  'ANNOY', 'ANNOYS', 'ASK', 'ASKED', 'BEAT', 'BLAME', 'BOTHER', 'BOTHERS',
+  'BOUGHT', 'BRING', 'BROUGHT', 'BUY', 'CALL', 'CALLED', 'CONSIDER', 'DID',
+  'DO', 'DOES', 'FIND', 'FORGIVE', 'FOUND', 'GAVE', 'GET', 'GIVE', 'GOT', 'HAD',
+  'HAS', 'HATE', 'HATED', 'HAVE', 'HEAR', 'HEARD', 'HELP', 'HELPED', 'HIT',
+  'HUG', 'HURT', 'IGNORE', 'IGNORED', 'KEEP', 'KEPT', 'KILL', 'KISS', 'LEAVE',
+  'LEFT', 'LET', 'LETS', 'LIKED', 'LOVE', 'LOVED', 'MADE', 'MAKE', 'MAKES',
+  'MEET', 'MET', 'MISS', 'MISSED', 'NEED', 'OWE', 'PAID', 'PAY', 'SAW', 'SEE',
+  'SEEN', 'SEND', 'SENT', 'SHOW', 'SHOWED', 'TAKE', 'TAUGHT', 'TEACH', 'TELL',
+  'THANK', 'TOLD', 'TOOK', 'TRUST', 'WANT', 'WATCH', 'WATCHED',
+]);
+// After these verbs DO and HAVE are infinitives of which "YOU" is the object:
+// "WHAT MAKES YOU DO THAT", "I LET YOU HAVE IT", "I SAW YOU DO IT".
+const CAUSATIVES = new Set([
+  'HAD', 'HAVE', 'HELP', 'HELPED', 'LET', 'LETS', 'MADE', 'MAKE', 'MAKES',
+  'SAW', 'WATCH', 'WATCHED',
+]);
+// Words that, right after an object "YOU", go on with the same verb phrase:
+// "I LIKE YOU A LOT", "I WILL CALL YOU LATER", "I TOLD YOU SO".
+const OBJECT_FOLLOWERS = new Set([
+  'A', 'AN', 'THE', 'THAT', 'THIS', 'THESE', 'THOSE', 'SOME', 'ANY', 'NO',
+  'EVERY', 'EACH', 'ALL', 'BOTH', 'ONE', 'MY', 'YOUR', 'HIS', 'HER', 'OUR',
+  'THEIR', 'IT', 'THEM', 'HIM', 'ME', 'US', 'EVERYTHING', 'SOMETHING',
+  'ANYTHING', 'NOTHING', 'NOW', 'THEN', 'TODAY', 'TOMORROW', 'TONIGHT',
+  'YESTERDAY', 'LATER', 'SOON', 'AGAIN', 'FOREVER', 'ANYMORE', 'ANYWAY', 'TOO',
+  'SO', 'VERY', 'MUCH', 'MORE', 'LESS', 'BETTER', 'WELL', 'ENOUGH', 'HOW',
+  'WHAT', 'WHY', 'WHERE', 'WHEN', 'WHO', 'IF', 'BACK', 'OFF', 'ON', 'UP',
+  'DOWN', 'OUT', 'IN', 'AWAY', 'AROUND', 'OVER', 'HERE', 'THERE', 'TO', 'FOR',
+  'WITH', 'ABOUT', 'AT', 'OF', 'FROM', 'BY', 'AS', 'THAN', 'AND', 'OR', 'BUT',
+  'BECAUSE',
+]);
+// Adverbs that can stand between a subject and its verb ("THE WAY YOU ALWAYS
+// LIE"), as can most words ending in LY ("YOU REALLY CARE").
+const ADVERBS = new Set([
+  'ALWAYS', 'NEVER', 'ALSO', 'JUST', 'STILL', 'SOMETIMES', 'OFTEN', 'EVER',
+  'EVEN', 'ALREADY', 'SELDOM', 'ONCE',
+]);
+const LY_VERBS = new Set([
+  'ALLY', 'APPLY', 'BULLY', 'COMPLY', 'FLY', 'IMPLY', 'RELY', 'REPLY', 'SUPPLY',
+]);
+// Verbs ending in ING; other ING words after "YOU" are not its verb, so "YOU"
+// is an object: "I REMEMBER YOU SINGING" -> "YOU REMEMBER ME SINGING".
+const ING_VERBS = new Set([
+  'BRING', 'CLING', 'FLING', 'RING', 'SING', 'SPRING', 'STING', 'STRING',
+  'SWING', 'WRING',
 ]);
 
 /**
- * Reflect a single word, using its neighbours (within the same clause) to
- * pick verb agreement and the subject/object form of "YOU".
- *
  * @param {string} word - Uppercase word
- * @param {string} prev - Previous word in the clause ('' at clause start)
- * @param {string} next - Next word in the clause ('' at clause end)
- * @param {string} [prev2] - Word before `prev` in the clause ('' if none)
+ * @returns {boolean} The word is an adverb such as ALWAYS or REALLY
+ */
+function isAdverb(word) {
+  return ADVERBS.has(word) || (/LY$/.test(word) && !LY_VERBS.has(word));
+}
+
+/**
+ * @param {string} word - The word after "YOU", past an adverb
+ * @returns {boolean} The word goes on with the verb phrase of an object "YOU":
+ *   "A LOT", "DEARLY", "SINGING"
+ */
+function continuesObject(word) {
+  return OBJECT_FOLLOWERS.has(word) || isAdverb(word) ||
+    (/ING$/.test(word) && !ING_VERBS.has(word));
+}
+
+/**
+ * An auxiliary right after its own subject, TO, NOT, a modal or a contraction
+ * is a statement's verb, not a question's, so a "YOU" after it is an object:
+ * "I HAVE YOU TO THANK", "LUCKY TO HAVE YOU HERE", "I WOULD HAVE YOU KNOW",
+ * "I'LL HAVE YOU KNOW".
+ *
+ * @param {string} word - The word before an auxiliary
+ * @returns {boolean} The auxiliary after the word belongs to a statement
+ */
+function startsStatement(word) {
+  return SUBJECT_PRONOUNS.has(word) || AUXILIARIES.has(word) || word === 'TO' ||
+    word === 'NOT' || /'(D|LL|M|RE|S|VE)$/.test(word);
+}
+
+/**
+ * @param {string[]} clause - Uppercase words of the clause
+ * @param {number} end - Index of the last word before the auxiliary
+ * @returns {boolean} The words up to `end` are a question phrase, such as
+ *   "HOW LONG" or "WHAT ELSE"
+ */
+function isQuestionPhrase(clause, end) {
+  for (let n = end; n >= 0; n--) {
+    if (QUESTION_WORDS.has(clause[n])) return true;
+    if (startsStatement(clause[n]) || CLAUSE_STARTERS.has(clause[n])) return false;
+  }
+  return false;
+}
+
+/**
+ * Pick the subject ("I") or object ("ME") form for a "YOU" in a clause.
+ *
+ * @param {string[]} clause - Uppercase words of the clause
+ * @param {number} k - Index of "YOU" in the clause
+ * @returns {'I'|'ME'} Reflected "YOU"
+ */
+function reflectYou(clause, k) {
+  const prev = clause[k - 1] ?? '';
+  const prev2 = clause[k - 2] ?? '';
+  const next = clause[k + 1] ?? '';
+  // The verb after "YOU", past an adverb: "THE WAY YOU ALWAYS LIE"
+  const verb = isAdverb(next) ? clause[k + 2] ?? '' : next;
+
+  // A question's auxiliary comes before its subject: "ARE YOU", "HOW OLD ARE
+  // YOU", "HAVE YOU SEEN IT", "HAVE YOU?", "HOW LONG HAVE YOU?"
+  if (AUXILIARIES.has(prev) && !startsStatement(prev2) && (INVERTING.has(prev) ||
+    (PERFECT.has(prev) && (next !== '' || prev2 === '' ||
+      CLAUSE_STARTERS.has(prev2) || isQuestionPhrase(clause, k - 2))))) {
+    return 'I';
+  }
+  // An object at the end of a clause: "I LOVE YOU", "IT WAS YOU"
+  if (next === '') return 'ME';
+  // A subject at the start of a clause ("YOU ARE", "IF YOU GO") or before an
+  // auxiliary ("THE BOOKS YOU HAVE READ", "THE PROBLEM WAS YOU WERE LATE")
+  const infinitive = CAUSATIVES.has(prev) && (verb === 'DO' || verb === 'HAVE');
+  if (prev === '' || CLAUSE_STARTERS.has(prev) ||
+    (AUXILIARIES.has(verb) && !infinitive)) {
+    return 'I';
+  }
+  // An object of a preposition or verb ("I SAW YOU LEAVE", "I DID YOU A
+  // FAVOR"), or followed by the rest of its verb phrase ("IT WAS YOU WHO",
+  // "I LIKE YOU A LOT", "I LOVE YOU DEARLY")
+  if (OBJECT_TAKERS.has(prev) || verb === '' || continuesObject(verb)) return 'ME';
+  // Otherwise the subject of a clause: "IS IT TRUE YOU LIED", "THE WAY YOU TALK"
+  return 'I';
+}
+
+/**
+ * Reflect the word at an index of a clause, using its neighbours to pick verb
+ * agreement and the subject/object form of "YOU".
+ *
+ * @param {string[]} clause - Uppercase words of the clause
+ * @param {number} k - Index of the word in the clause
  * @returns {string} Reflected word
  */
-function reflectWord(word, prev, next, prev2 = '') {
+function reflectWord(clause, k) {
+  const word = clause[k];
+  const prev = clause[k - 1] ?? '';
+  const next = clause[k + 1] ?? '';
+  // ARE and WERE agree with a "YOU" that becomes "I" ("YOU ARE" -> "I AM"),
+  // not with an object ("IF I WERE YOU" -> "IF YOU WERE ME")
+  const withI = () => (prev === 'YOU' && reflectYou(clause, k - 1) === 'I') ||
+    (next === 'YOU' && reflectYou(clause, k + 1) === 'I');
   switch (word) {
-    case 'YOU': {
-      // A question: "ARE YOU", "HOW OLD ARE YOU", "HAVE YOU SEEN", "HAVE YOU?"
-      const question = !SUBJECT_PRONOUNS.has(prev2) && (INVERTING.has(prev) ||
-        (PERFECT.has(prev) && (next !== '' || prev2 === '' || CLAUSE_STARTERS.has(prev2))));
-      const isSubject = question || (next !== '' &&
-        (prev === '' || CLAUSE_STARTERS.has(prev) || AUXILIARIES.has(next)));
-      return isSubject ? 'I' : 'ME';
-    }
+    case 'YOU':
+      return reflectYou(clause, k);
     case 'ARE':
-      return prev === 'YOU' || next === 'YOU' ? 'AM' : word;
+      return withI() ? 'AM' : word;
     case 'WERE':
-      return prev === 'YOU' || next === 'YOU' ? 'WAS' : word;
+      return withI() ? 'WAS' : word;
     case 'WAS':
       return prev === 'I' || next === 'I' ? 'WERE' : word;
     default:
@@ -319,17 +455,17 @@ export function reflectPronouns(text, before = '') {
   const context = tokenize(before);
   const own = tokenize(text);
   const offset = context.tokens.length;
-  const words = [...context.tokens, ...own.tokens].map((token) => token.word);
-  const gaps = [...context.tokens, ...own.tokens].map((token, i) =>
-    (i === offset ? `${context.tail} ${token.gap}` : token.gap));
-  // Punctuation between two words is a clause boundary for the context checks
-  const linked = (i) => i > 0 && i < words.length && !/[.,;:!?]/.test(gaps[i]);
-  return own.tokens.map(({ gap, word }, j) => {
-    const i = offset + j;
-    const prev = linked(i) ? words[i - 1] : '';
-    const prev2 = prev && linked(i - 1) ? words[i - 2] : '';
-    const next = linked(i + 1) ? words[i + 1] : '';
-    return gap + reflectWord(word, prev, next, prev2);
+  // Split all the words into clauses: punctuation between two words ends one
+  const clauses = [];
+  const places = [...context.tokens, ...own.tokens].map(({ gap, word }, i) => {
+    const between = i === offset ? `${context.tail} ${gap}` : gap;
+    if (i === 0 || /[.,;:!?]/.test(between)) clauses.push([]);
+    const clause = clauses.at(-1);
+    return { clause, k: clause.push(word) - 1 };
+  });
+  return own.tokens.map(({ gap }, j) => {
+    const { clause, k } = places[offset + j];
+    return gap + reflectWord(clause, k);
   }).join('') + own.tail;
 }
 

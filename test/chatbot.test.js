@@ -439,11 +439,37 @@ describe('pronoun reflection', () => {
     'HAVE YOU SEEN IT': 'HAVE I SEEN IT',
     'HAVE YOU': 'HAVE I',
     'HOW LONG HAVE YOU BEEN SAD': 'HOW LONG HAVE I BEEN SAD',
-    // ...but not after a statement's own subject, or after AM / WAS
+    // ...also after a question phrase, at the end of the clause
+    'HOW LONG HAVE YOU': 'HOW LONG HAVE I',
+    'HOW MANY CHILDREN HAVE YOU': 'HOW MANY CHILDREN HAVE I',
+    'WHAT ELSE HAVE YOU': 'WHAT ELSE HAVE I',
+    "WHICH ONE HADN'T YOU": "WHICH ONE HADN'T I",
+    // ...but not after a statement's own subject, TO, a modal, or AM / WAS
     'I HAVE YOU': 'YOU HAVE ME',
     'I DID YOU A FAVOR': 'YOU DID ME A FAVOR',
     'IT WAS YOU': 'IT WAS ME',
     'I AM YOU': 'YOU ARE ME',
+    'YOU ARE YOU': 'I AM ME',
+    'MY PARENTS HAVE YOU': 'YOUR PARENTS HAVE ME',
+    "I'LL HAVE YOU KNOW": "YOU'LL HAVE ME KNOW",
+    'I CAN DO YOU A FAVOR': 'YOU CAN DO ME A FAVOR',
+    // ARE and WERE agree only with a "YOU" that becomes "I"
+    'IF I WERE YOU': 'IF YOU WERE ME',
+    'THEY ARE YOU': 'THEY ARE ME',
+    // "YOU" before its verb is the subject, wherever the clause starts
+    'IS IT TRUE YOU LIED': 'IS IT TRUE I LIED',
+    'IS THE BOOK YOU READ GOOD': 'IS THE BOOK I READ GOOD',
+    'ARE YOU GLAD YOU CAME': 'AM I GLAD I CAME',
+    'THE PROBLEM WAS YOU WERE LATE': 'THE PROBLEM WAS I WAS LATE',
+    'EVERYONE KNOWS YOU LIE': 'EVERYONE KNOWS I LIE',
+    // ...but an object after a verb that takes one, or before the rest of the
+    // verb phrase
+    'I SAW YOU LEAVE': 'YOU SAW ME LEAVE',
+    'WHAT MAKES YOU DO THAT': 'WHAT MAKES ME DO THAT',
+    'I LOVE YOU DEARLY': 'YOU LOVE ME DEARLY',
+    'I KNOW YOU WELL': 'YOU KNOW ME WELL',
+    'I REMEMBER YOU SINGING': 'YOU REMEMBER ME SINGING',
+    'IT WAS YOU WHO LIED': 'IT WAS ME WHO LIED',
   };
   for (const [input, expected] of Object.entries(cases)) {
     it(`${input} -> ${expected}`, () => {
@@ -456,6 +482,12 @@ describe('pronoun reflection', () => {
     assert.equal(reflectPronouns('YOU TO THANK', 'I HAVE'), 'ME TO THANK');
     assert.equal(reflectPronouns('YOU ARE SMART', 'I THINK'), 'I AM SMART');
     assert.equal(reflectPronouns('YOUR JOB', 'I HATE'), 'MY JOB');
+    assert.equal(reflectPronouns('YOU LEAVE', 'I SAW'), 'ME LEAVE');
+    assert.equal(reflectPronouns('YOU EASILY', 'I CAN BEAT'), 'ME EASILY');
+    assert.equal(reflectPronouns('GLAD YOU CAME', 'I AM'), 'GLAD I CAME');
+    assert.equal(reflectPronouns('THE WAY YOU ALWAYS LIE', 'I HATE'), 'THE WAY I ALWAYS LIE');
+    assert.equal(reflectPronouns('YOU MORE THAN YOU LIKE ME', 'I LIKE'), 'ME MORE THAN I LIKE YOU');
+    assert.equal(reflectPronouns('LUCKY TO HAVE YOU HERE', 'I AM'), 'LUCKY TO HAVE ME HERE');
   });
 
   it('echoes I-statements in the second person', () => {
@@ -465,6 +497,8 @@ describe('pronoun reflection', () => {
     assert.equal(bot.respond('I like you a lot'), 'WHY DO YOU LIKE ME A LOT?');
     assert.equal(bot.respond('I hate you so much'), 'WHY DO YOU HATE ME SO MUCH?');
     assert.equal(bot.respond('I have you'), 'WHY DO YOU HAVE ME?');
+    assert.equal(bot.respond('I am glad you came'), 'WHY ARE YOU GLAD I CAME?');
+    assert.equal(bot.respond('I hate the way you talk'), 'WHY DO YOU HATE THE WAY I TALK?');
   });
 
   it('reflects questions back', () => {
@@ -474,6 +508,8 @@ describe('pronoun reflection', () => {
     assert.equal(bot.respond('How old are you?'), 'WHY DO YOU ASK HOW OLD AM I?');
     assert.equal(bot.respond('Are you?'), 'WHY DO YOU ASK AM I?');
     assert.equal(bot.respond('Have you seen it?'), 'WHY DO YOU ASK HAVE I SEEN IT?');
+    assert.equal(bot.respond('How long have you?'), 'WHY DO YOU ASK HOW LONG HAVE I?');
+    assert.equal(bot.respond('Is it true you lied?'), 'WHY DO YOU ASK IS IT TRUE I LIED?');
   });
 });
 
