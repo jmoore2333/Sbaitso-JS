@@ -8,6 +8,10 @@
 #   2. .jsdos/ directory as the FIRST entry in the archive
 #   3. dosbox.conf with Unix (LF) line endings, NOT Windows (CRLF)
 #
+# Entries get a fixed timestamp so rebuilding unchanged inputs gives the same
+# archive: vite.config.js hashes it into the bundle URL to bust js-dos's OPFS
+# cache, so the hash should only change when the contents do.
+#
 # Usage: powershell -ExecutionPolicy Bypass -File .\dos-bundle\build-bundle.ps1
 
 $ErrorActionPreference = "Stop"
@@ -38,8 +42,8 @@ foreach ($file in $RequiredFiles) {
             Write-Host "  - $f"
         }
         Write-Host ""
-        Write-Host "These files are easily searchable on Google or archive.org,"
-        Write-Host "or you may have them on original Sound Blaster media."
+        Write-Host "They are not in this repository. Copy them from Sound Blaster"
+        Write-Host "software you own; see dos-bundle\creative-labs\README.md."
         exit 1
     }
     Write-Host "  Found $file"
@@ -84,14 +88,17 @@ if (Test-Path $OutputFile) { Remove-Item $OutputFile }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $zip = [System.IO.Compression.ZipFile]::Open($OutputFile, 'Create')
+$FixedTime = [DateTimeOffset]::new(1992, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
 
 try {
     # Add .jsdos/ directory entry first (empty directory marker)
     $entry = $zip.CreateEntry(".jsdos/", [System.IO.Compression.CompressionLevel]::NoCompression)
+    $entry.LastWriteTime = $FixedTime
     Write-Host "  adding: .jsdos/ (stored 0%)"
 
     # Add dosbox.conf with LF line endings
     $entry = $zip.CreateEntry(".jsdos/dosbox.conf", [System.IO.Compression.CompressionLevel]::NoCompression)
+    $entry.LastWriteTime = $FixedTime
     $stream = $entry.Open()
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($dosboxConf)
     $stream.Write($bytes, 0, $bytes.Length)
@@ -102,6 +109,7 @@ try {
     foreach ($file in @("SBTALKER.EXE", "BLASTER.DRV", "SPKLOOP.COM")) {
         $filePath = Join-Path $BundleDir $file
         $entry = $zip.CreateEntry($file, [System.IO.Compression.CompressionLevel]::NoCompression)
+        $entry.LastWriteTime = $FixedTime
         $fileBytes = [System.IO.File]::ReadAllBytes($filePath)
         $stream = $entry.Open()
         $stream.Write($fileBytes, 0, $fileBytes.Length)
@@ -123,5 +131,7 @@ Write-Host "==================================="
 Write-Host "Output: $OutputFile"
 $size = [math]::Round((Get-Item $OutputFile).Length / 1KB)
 Write-Host "Size: ${size}K"
+$version = (Get-FileHash $OutputFile -Algorithm SHA256).Hash.Substring(0, 8).ToLower()
+Write-Host "Version: $version (bundle URL ?v= hash)"
 Write-Host ""
-Write-Host "You can now run: npm run dev"
+Write-Host "You can now run: npm run dev (restart it if it is already running)"

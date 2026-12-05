@@ -7,10 +7,15 @@
  * @module tts
  */
 
-import { initTTS as initJsDos, speak as speakJsDos, isTTSReady } from './jsdos-tts.js';
+import {
+  initTTS as initJsDos,
+  speak as speakJsDos,
+  isTTSReady,
+  shutdownTTS as shutdownJsDos,
+} from './jsdos-tts.js';
 
 // Fallback imports (formant synth)
-import { parse, formatPhonemes } from './parser.js';
+import { parse } from './parser.js';
 import { synthesize, createAudioBuffer, playSamples } from './synthesizer.js';
 import { SAMPLE_RATE, DEFAULT_PITCH } from './phonemes.js';
 
@@ -41,6 +46,7 @@ export class TTS {
     this.speed = options.speed || 1.0;
     this.speaking = false;
     this.queue = [];
+    this.isShutDown = false;
   }
 
   /**
@@ -51,11 +57,8 @@ export class TTS {
    * @returns {Promise<void>}
    */
   async init() {
-    console.log('TTS engine initializing...');
-
     // Try JS-DOS first
     try {
-      console.log('Attempting JS-DOS SBTALKER initialization...');
       const success = await initJsDos();
       if (success) {
         this.useJsDos = true;
@@ -64,33 +67,33 @@ export class TTS {
         throw new Error('JS-DOS initialization returned false');
       }
     } catch (error) {
-      console.warn('JS-DOS failed, using formant synth fallback:', error.message);
+      console.warn('TTS: JS-DOS failed, using formant synth fallback:', error.message);
       this.useJsDos = false;
       this.ensureAudioContext();
-      console.log('TTS: Using formant synthesis fallback');
-      console.log('  Sample rate:', SAMPLE_RATE, 'Hz');
-      console.log('  Default pitch:', this.pitch, 'Hz');
     }
 
     this.initialized = true;
-    console.log('TTS engine initialized');
   }
 
   /**
    * Convert text to speech and play immediately
    *
    * @param {string} text - Text to speak
+   * @param {Object} [options] - Passed through to the JS-DOS voice
+   * @param {boolean} [options.continuation=false] - Text continues the
+   *   previous call's reply and shares its length cap (see jsdos-tts.js)
    * @returns {Promise<void>} Resolves when speech completes
    */
-  async speak(text) {
+  async speak(text, options = {}) {
+    if (this.isShutDown) return;
+
     if (!this.initialized) {
       await this.init();
     }
 
     // Use JS-DOS if available
     if (this.useJsDos && isTTSReady()) {
-      console.log('TTS (SBTALKER): "' + text + '"');
-      await speakJsDos(text);
+      await speakJsDos(text, options);
       return;
     }
 
@@ -116,8 +119,6 @@ export class TTS {
     try {
       // Convert text to phonemes
       const phonemes = parse(text);
-      console.log('TTS (fallback): "' + text + '"');
-      console.log('     -> ' + formatPhonemes(phonemes));
 
       // Synthesize audio
       const samples = synthesize(phonemes, {
@@ -195,9 +196,25 @@ export class TTS {
 
   /**
    * Stop current speech and clear queue
+   * (fallback mode; dropped requests resolve without speaking)
    */
   stop() {
+    const dropped = this.queue;
     this.queue = [];
+    dropped.forEach(({ resolve }) => resolve());
+  }
+
+  /**
+   * Shut speech down for good, e.g. when the user quits: stops the hidden
+   * DOSBox (which otherwise keeps a CPU core busy) and drops queued speech.
+   * Later speak() calls resolve without speaking. Idempotent.
+   *
+   * @returns {Promise<void>} Resolves once the emulator has been stopped
+   */
+  async shutdown() {
+    this.isShutDown = true;
+    this.stop();
+    await shutdownJsDos();
   }
 
   /**

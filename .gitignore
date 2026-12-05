@@ -6,7 +6,11 @@ dist/
 
 # Wrangler
 .wrangler/
+# Local deploy config (copy wrangler.toml.example). It names the real Worker.
+wrangler.toml
 .dev.vars
+.dev.vars.*
+!.dev.vars.example
 
 # OS files
 .DS_Store
@@ -49,3 +53,6 @@ dos-bundle/bundle-staging/
 # Local development notes
 CLAUDE.md
 .playwright-mcp/
+
+# Claude Code agent worktrees (checkouts of other branches)
+.claude/worktrees/

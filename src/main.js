@@ -6,7 +6,10 @@
  */
 
 import { Sbaitso } from './api/sbaitso.js';
-import { initUI } from './ui/index.js';
+import { initUI, installKeyGuard } from './ui/index.js';
+
+// Mobile debug log keeps only the most recent lines
+const MAX_DEBUG_LOG_LINES = 200;
 
 /**
  * Detect if running on a mobile device.
@@ -38,12 +41,29 @@ function setupMobileDebugLog() {
   const originalLog = console.log;
   const originalWarn = console.warn;
   const originalError = console.error;
+  const lines = [];
+
+  function formatArg(a) {
+    if (a instanceof Error) {
+      return a.message;
+    }
+    if (a !== null && typeof a === 'object') {
+      try {
+        return JSON.stringify(a);
+      } catch {
+        return String(a);  // e.g. circular structures
+      }
+    }
+    return String(a);
+  }
 
   function appendLog(prefix, args) {
-    const msg = Array.from(args).map(a =>
-      typeof a === 'object' ? JSON.stringify(a) : String(a)
-    ).join(' ');
-    debugLog.textContent += prefix + msg + '\n';
+    lines.push(prefix + Array.from(args).map(formatArg).join(' '));
+    // Bounded: drop the oldest lines instead of growing forever
+    if (lines.length > MAX_DEBUG_LOG_LINES) {
+      lines.splice(0, lines.length - MAX_DEBUG_LOG_LINES);
+    }
+    debugLog.textContent = lines.join('\n') + '\n';
     debugLog.scrollTop = debugLog.scrollHeight;
   }
 
@@ -195,6 +215,9 @@ function showDosboxWindow() {
 
 async function main() {
   const mobile = isMobile();
+
+  // Keep keys typed during loading out of DOSBox (SPKLOOP would speak them)
+  installKeyGuard();
 
   // Setup mobile debug log (tap title to reveal)
   if (mobile) {

@@ -207,4 +207,4 @@ No visible raw placeholders were displayed - all were properly substituted.
 
 ## Screenshots
 
-Screenshots saved to `.playwright-mcp/` directory during testing session.
+Screenshots were saved locally during the testing session (not committed).

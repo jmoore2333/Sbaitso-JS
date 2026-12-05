@@ -217,7 +217,7 @@ Note: The actual characters appear to be single-line box drawing, not double-lin
 15. `sbaitso-original-width-40.png` - 40-column mode
 16. `sbaitso-original-width-80.png` - 80-column mode
 
-All screenshots saved to: `/Users/jmoore/Documents/Github/sbaitso-opus/.playwright-mcp/`
+Screenshots were saved locally during the testing session (not committed).
 
 ## Key Visual Design Observations
 

@@ -9,6 +9,10 @@
  * @module chatbot
  */
 
+import { CRISIS_SIGNAL, CRISIS_SPEECH, isCrisisMessage, straightenQuotes } from './safety.js';
+
+export { CRISIS_SIGNAL };
+
 // Response patterns extracted from SBAITSO2.EXE
 // Updated to match original v2.20 exactly per behavior-manifest.md
 const PATTERNS = {
@@ -30,11 +34,8 @@ const PATTERNS = {
   ],
 
   validation: {
-    empty: [
-      "DON'T BE SHY, TALK TO ME.",
-      "DON'T JUST PRESS ENTER, TALK TO ME.",
-      'PLEASE TYPE SOMETHING.',
-    ],
+    // Empty input has a single answer (manifest 8.1)
+    empty: 'PLEASE TYPE SOMETHING',
     tooShort: [
       "THAT'S TOO BRIEF.",
       'PLEASE ENTER MORE INFORMATION.',
@@ -206,18 +207,281 @@ const PATTERNS = {
   ],
 };
 
-// Pronoun substitutions for reflecting user input
-const PRONOUN_SWAPS = [
-  [/\bARE\b/g, 'AM'],
-  [/\bWERE\b/g, 'WAS'],
-  [/\bYOU\b/g, 'I'],
-  [/\bYOUR\b/g, 'MY'],
-  [/\bI'VE\b/g, "YOU'VE"],
-  [/\bI'M\b/g, "YOU'RE"],
-  [/\bME\b/g, 'YOU'],
-  [/\bMINE\b/g, 'YOURS'],
-  [/\bMYSELF\b/g, 'YOURSELF'],
-];
+// Pronoun reflection (first <-> second person) for echoing the patient's words.
+// The original answers in the second person: "I LOVE MY HUSBAND" ->
+// "ARE YOU HAPPY WHEN YOU LOVE YOUR HUSBAND", "BECAUSE I AM LONELY" ->
+// "YOU ARE LONELY , SO WHAT?" (docs/research/validation-keywords.md) and
+// "MY MOTHER IS MEAN" -> "HOW OLD IS YOUR MOTHER?" (keyword-triggers.md).
+// Applied one token at a time, so a word is swapped at most once.
+const REFLECTIONS = {
+  I: 'YOU',
+  ME: 'YOU',
+  MY: 'YOUR',
+  MINE: 'YOURS',
+  MYSELF: 'YOURSELF',
+  AM: 'ARE',
+  "I'M": "YOU'RE",
+  "I'VE": "YOU'VE",
+  "I'LL": "YOU'LL",
+  "I'D": "YOU'D",
+  YOUR: 'MY',
+  YOURS: 'MINE',
+  YOURSELF: 'MYSELF',
+  "YOU'RE": "I'M",
+  "YOU'VE": "I'VE",
+  "YOU'LL": "I'LL",
+  "YOU'D": "I'D",
+};
+
+// Context for "YOU": a subject ("YOU ARE", "DO YOU", "THE WAY YOU TALK")
+// becomes "I", an object ("I LOVE YOU", "ANGRY AT YOU", "I LIKE YOU A LOT")
+// becomes "ME".
+//
+// In a question these auxiliaries come before their subject, so a "YOU" after
+// them is the subject even at the end of a clause: "HOW OLD ARE YOU" ->
+// "HOW OLD AM I", "YOU LIKE ME, DON'T YOU" -> "I LIKE YOU, DON'T I".
+const INVERTING = new Set([
+  'ARE', "AREN'T", 'WERE', "WEREN'T", 'DO', "DON'T", 'DID', "DIDN'T",
+  'CAN', "CAN'T", 'COULD', "COULDN'T", 'WILL', "WON'T", 'WOULD', "WOULDN'T",
+  'SHALL', 'SHOULD', "SHOULDN'T", 'MAY', 'MIGHT', 'MUST',
+]);
+// HAVE and HAD invert too ("HAVE YOU SEEN IT", "HAVE YOU?"), but as main verbs
+// they take "YOU" as their object ("I HAVE YOU").
+const PERFECT = new Set(['HAVE', "HAVEN'T", 'HAD', "HADN'T"]);
+// AM and WAS never invert with "YOU": "IT WAS YOU" -> "IT WAS ME".
+const AUXILIARIES = new Set([...INVERTING, ...PERFECT, 'AM', 'WAS']);
+const SUBJECT_PRONOUNS = new Set(['I', 'YOU', 'WE', 'THEY', 'HE', 'SHE', 'IT']);
+const CLAUSE_STARTERS = new Set([
+  'AND', 'BUT', 'OR', 'SO', 'IF', 'WHEN', 'BECAUSE', 'THAT', 'WHY', 'HOW',
+  'WHAT', 'WHERE', 'WHO',
+]);
+// Question words that can lead a phrase before the auxiliary: "HOW LONG HAVE
+// YOU", "WHAT ELSE HAVE YOU", "WHICH ONE HAD YOU".
+const QUESTION_WORDS = new Set(['HOW', 'WHAT', 'WHICH', 'WHOSE', 'WHO', 'WHOM']);
+// Words ending in 'S that are a subject and its verb ("IT IS", "LET US"), not
+// a noun's possessive like "JOHN'S".
+const S_CONTRACTIONS = new Set([
+  "IT'S", "HE'S", "SHE'S", "THAT'S", "WHAT'S", "WHO'S", "THERE'S", "HERE'S",
+  "WHERE'S", "HOW'S", "LET'S",
+]);
+// Prepositions and verbs whose object "YOU" is even when more words follow:
+// "WITH YOU I AM HAPPY", "I SAW YOU LEAVE", and HAVE and DO when they are not
+// a question's auxiliary: "I HAD YOU FIRED", "I DID YOU A FAVOR".
+const OBJECT_TAKERS = new Set([
+  'ABOUT', 'AGAINST', 'AMONG', 'AT', 'BEHIND', 'BESIDE', 'BETWEEN', 'BY',
+  'EXCEPT', 'FOR', 'FROM', 'IN', 'INTO', 'LIKE', 'NEAR', 'OF', 'ON', 'ONTO',
+  'TO', 'TOWARD', 'TOWARDS', 'UNLIKE', 'UPON', 'WITH', 'WITHOUT',
+  'ANNOY', 'ANNOYS', 'ASK', 'ASKED', 'BEAT', 'BLAME', 'BOTHER', 'BOTHERS',
+  'BOUGHT', 'BRING', 'BROUGHT', 'BUY', 'CALL', 'CALLED', 'CONSIDER', 'DID',
+  'DO', 'DOES', 'FIND', 'FORGIVE', 'FOUND', 'GAVE', 'GET', 'GIVE', 'GOT', 'HAD',
+  'HAS', 'HATE', 'HATED', 'HAVE', 'HEAR', 'HEARD', 'HELP', 'HELPED', 'HIT',
+  'HUG', 'HURT', 'IGNORE', 'IGNORED', 'KEEP', 'KEPT', 'KILL', 'KISS', 'LEAVE',
+  'LEFT', 'LET', 'LETS', 'LIKED', 'LOVE', 'LOVED', 'MADE', 'MAKE', 'MAKES',
+  'MEET', 'MET', 'MISS', 'MISSED', 'NEED', 'OWE', 'PAID', 'PAY', 'SAW', 'SEE',
+  'SEEN', 'SEND', 'SENT', 'SHOW', 'SHOWED', 'TAKE', 'TAUGHT', 'TEACH', 'TELL',
+  'THANK', 'TOLD', 'TOOK', 'TRUST', 'WANT', 'WATCH', 'WATCHED',
+]);
+// After these verbs DO and HAVE are infinitives of which "YOU" is the object:
+// "WHAT MAKES YOU DO THAT", "I LET YOU HAVE IT", "I SAW YOU DO IT".
+const CAUSATIVES = new Set([
+  'HAD', 'HAVE', 'HELP', 'HELPED', 'LET', 'LETS', 'MADE', 'MAKE', 'MAKES',
+  'SAW', 'WATCH', 'WATCHED',
+]);
+// Words that, right after an object "YOU", go on with the same verb phrase:
+// "I LIKE YOU A LOT", "I WILL CALL YOU LATER", "I TOLD YOU SO".
+const OBJECT_FOLLOWERS = new Set([
+  'A', 'AN', 'THE', 'THAT', 'THIS', 'THESE', 'THOSE', 'SOME', 'ANY', 'NO',
+  'EVERY', 'EACH', 'ALL', 'BOTH', 'ONE', 'MY', 'YOUR', 'HIS', 'HER', 'OUR',
+  'THEIR', 'IT', 'THEM', 'HIM', 'ME', 'US', 'EVERYTHING', 'SOMETHING',
+  'ANYTHING', 'NOTHING', 'NOW', 'THEN', 'TODAY', 'TOMORROW', 'TONIGHT',
+  'YESTERDAY', 'LATER', 'SOON', 'AGAIN', 'FOREVER', 'ANYMORE', 'ANYWAY', 'TOO',
+  'SO', 'VERY', 'MUCH', 'MORE', 'LESS', 'BETTER', 'WELL', 'ENOUGH', 'HOW',
+  'WHAT', 'WHY', 'WHERE', 'WHEN', 'WHO', 'IF', 'BACK', 'OFF', 'ON', 'UP',
+  'DOWN', 'OUT', 'IN', 'AWAY', 'AROUND', 'OVER', 'HERE', 'THERE', 'TO', 'FOR',
+  'WITH', 'ABOUT', 'AT', 'OF', 'FROM', 'BY', 'AS', 'THAN', 'AND', 'OR', 'BUT',
+  'BECAUSE',
+]);
+// Adverbs that can stand between a subject and its verb ("THE WAY YOU ALWAYS
+// LIE"), as can most words ending in LY ("YOU REALLY CARE").
+const ADVERBS = new Set([
+  'ALWAYS', 'NEVER', 'ALSO', 'JUST', 'STILL', 'SOMETIMES', 'OFTEN', 'EVER',
+  'EVEN', 'ALREADY', 'SELDOM', 'ONCE',
+]);
+const LY_VERBS = new Set([
+  'ALLY', 'APPLY', 'BULLY', 'COMPLY', 'FLY', 'IMPLY', 'RELY', 'REPLY', 'SUPPLY',
+]);
+// Verbs ending in ING; other ING words after "YOU" are not its verb, so "YOU"
+// is an object: "I REMEMBER YOU SINGING" -> "YOU REMEMBER ME SINGING".
+const ING_VERBS = new Set([
+  'BRING', 'CLING', 'FLING', 'RING', 'SING', 'SPRING', 'STING', 'STRING',
+  'SWING', 'WRING',
+]);
+
+/**
+ * @param {string} word - Uppercase word
+ * @returns {boolean} The word is an adverb such as ALWAYS or REALLY
+ */
+function isAdverb(word) {
+  return ADVERBS.has(word) || (/LY$/.test(word) && !LY_VERBS.has(word));
+}
+
+/**
+ * @param {string} word - The word after "YOU", past an adverb
+ * @returns {boolean} The word goes on with the verb phrase of an object "YOU":
+ *   "A LOT", "DEARLY", "SINGING"
+ */
+function continuesObject(word) {
+  return OBJECT_FOLLOWERS.has(word) || isAdverb(word) ||
+    (/ING$/.test(word) && !ING_VERBS.has(word));
+}
+
+/**
+ * An auxiliary right after its own subject, TO, NOT, a modal or a contraction
+ * is a statement's verb, not a question's, so a "YOU" after it is an object:
+ * "I HAVE YOU TO THANK", "LUCKY TO HAVE YOU HERE", "I WOULD HAVE YOU KNOW",
+ * "I'LL HAVE YOU KNOW".
+ *
+ * @param {string} word - The word before an auxiliary
+ * @returns {boolean} The auxiliary after the word belongs to a statement
+ */
+function startsStatement(word) {
+  return SUBJECT_PRONOUNS.has(word) || AUXILIARIES.has(word) || word === 'TO' ||
+    word === 'NOT' || /'(D|LL|M|RE|S|VE)$/.test(word);
+}
+
+/**
+ * @param {string[]} clause - Uppercase words of the clause
+ * @param {number} end - Index of the last word before the auxiliary
+ * @returns {boolean} The words up to `end` are a question phrase, such as
+ *   "HOW LONG", "WHAT ELSE", "HOW MANY CATS OR DOGS" or "WHICH OF JOHN'S BOOKS"
+ */
+function isQuestionPhrase(clause, end) {
+  for (let n = end; n >= 0; n--) {
+    const word = clause[n];
+    if (QUESTION_WORDS.has(word)) return true;
+    // AND / OR and a noun's possessive stay inside the phrase: "HOW MANY
+    // BROTHERS AND SISTERS", "HOW MANY OF MOM'S COOKIES"
+    if (word === 'AND' || word === 'OR') continue;
+    if (/'S$/.test(word) && !S_CONTRACTIONS.has(word)) continue;
+    if (startsStatement(word) || CLAUSE_STARTERS.has(word)) return false;
+  }
+  return false;
+}
+
+/**
+ * Pick the subject ("I") or object ("ME") form for a "YOU" in a clause.
+ *
+ * @param {string[]} clause - Uppercase words of the clause
+ * @param {number} k - Index of "YOU" in the clause
+ * @returns {'I'|'ME'} Reflected "YOU"
+ */
+function reflectYou(clause, k) {
+  const prev = clause[k - 1] ?? '';
+  const prev2 = clause[k - 2] ?? '';
+  const next = clause[k + 1] ?? '';
+  // The verb after "YOU", past an adverb: "THE WAY YOU ALWAYS LIE"
+  const verb = isAdverb(next) ? clause[k + 2] ?? '' : next;
+
+  // A question's auxiliary comes before its subject: "ARE YOU", "HOW OLD ARE
+  // YOU", "HAVE YOU SEEN IT", "HAVE YOU?", "HOW LONG HAVE YOU?"
+  if (AUXILIARIES.has(prev) && !startsStatement(prev2) && (INVERTING.has(prev) ||
+    (PERFECT.has(prev) && (next !== '' || prev2 === '' ||
+      CLAUSE_STARTERS.has(prev2) || isQuestionPhrase(clause, k - 2))))) {
+    return 'I';
+  }
+  // An object at the end of a clause: "I LOVE YOU", "IT WAS YOU"
+  if (next === '') return 'ME';
+  // A subject at the start of a clause ("YOU ARE", "IF YOU GO") or before an
+  // auxiliary ("THE BOOKS YOU HAVE READ", "THE PROBLEM WAS YOU WERE LATE")
+  const infinitive = CAUSATIVES.has(prev) && (verb === 'DO' || verb === 'HAVE');
+  if (prev === '' || CLAUSE_STARTERS.has(prev) ||
+    (AUXILIARIES.has(verb) && !infinitive)) {
+    return 'I';
+  }
+  // An object of a preposition or verb ("I SAW YOU LEAVE", "I DID YOU A
+  // FAVOR"), or followed by the rest of its verb phrase ("IT WAS YOU WHO",
+  // "I LIKE YOU A LOT", "I LOVE YOU DEARLY")
+  if (OBJECT_TAKERS.has(prev) || verb === '' || continuesObject(verb)) return 'ME';
+  // Otherwise the subject of a clause: "IS IT TRUE YOU LIED", "THE WAY YOU TALK"
+  return 'I';
+}
+
+/**
+ * Reflect the word at an index of a clause, using its neighbours to pick verb
+ * agreement and the subject/object form of "YOU".
+ *
+ * @param {string[]} clause - Uppercase words of the clause
+ * @param {number} k - Index of the word in the clause
+ * @returns {string} Reflected word
+ */
+function reflectWord(clause, k) {
+  const word = clause[k];
+  const next = clause[k + 1] ?? '';
+  // The subject before a verb, past an adverb: "YOU REALLY ARE", "I STILL WAS"
+  const s = isAdverb(clause[k - 1] ?? '') ? k - 2 : k - 1;
+  const prev = clause[s] ?? '';
+  // ARE and WERE agree with a "YOU" that becomes "I" ("YOU ARE" -> "I AM"),
+  // not with an object ("IF I WERE YOU" -> "IF YOU WERE ME")
+  const withI = () => (prev === 'YOU' && reflectYou(clause, s) === 'I') ||
+    (next === 'YOU' && reflectYou(clause, k + 1) === 'I');
+  switch (word) {
+    case 'YOU':
+      return reflectYou(clause, k);
+    case 'ARE':
+      return withI() ? 'AM' : word;
+    case 'WERE':
+      return withI() ? 'WAS' : word;
+    case 'WAS':
+      return prev === 'I' || next === 'I' ? 'WERE' : word;
+    default:
+      return REFLECTIONS[word] || word;
+  }
+}
+
+/**
+ * Split uppercase text into words, each with the text before it.
+ *
+ * @param {string} text - Uppercase text
+ * @returns {{ tokens: { gap: string, word: string }[], tail: string }} Words,
+ *   and the text after the last one
+ */
+function tokenize(text) {
+  const tokens = [];
+  let end = 0;
+  for (const match of text.matchAll(/[A-Z0-9]+(?:'[A-Z]+)?/g)) {
+    tokens.push({ gap: text.slice(end, match.index), word: match[0] });
+    end = match.index + match[0].length;
+  }
+  return { tokens, tail: text.slice(end) };
+}
+
+/**
+ * Swap first and second person pronouns in uppercase text in a single pass,
+ * keeping punctuation and spacing intact.
+ *
+ * @param {string} text - Uppercase text
+ * @param {string} [before] - Text that comes before `text` in the sentence.
+ *   It is only context for the first words ("I LIKE" makes the "YOU" in
+ *   "YOU A LOT" an object) and is not returned.
+ * @returns {string} Reflected text
+ */
+export function reflectPronouns(text, before = '') {
+  const context = tokenize(before);
+  const own = tokenize(text);
+  const offset = context.tokens.length;
+  // Split all the words into clauses: punctuation between two words ends one
+  const clauses = [];
+  const places = [...context.tokens, ...own.tokens].map(({ gap, word }, i) => {
+    const between = i === offset ? `${context.tail} ${gap}` : gap;
+    if (i === 0 || /[.,;:!?]/.test(between)) clauses.push([]);
+    const clause = clauses.at(-1);
+    return { clause, k: clause.push(word) - 1 };
+  });
+  return own.tokens.map(({ gap }, j) => {
+    const { clause, k } = places[offset + j];
+    return gap + reflectWord(clause, k);
+  }).join('') + own.tail;
+}
 
 // Profanity filter
 const PROFANITY_LIST = [
@@ -305,6 +569,71 @@ const PROFANITY_RESPONSES = {
   ],
 };
 
+const DEFAULT_NAME = 'USER';
+const QUIT_MENU = '<C>ontinue  <N>ew patient  <Q>uit  .....';
+
+/**
+ * Whether a response is a control signal for the UI (e.g. '__QUIT__')
+ *
+ * @param {string} response - Chatbot response
+ * @returns {boolean} True for signals such as '__COLOR_3__'
+ */
+export function isSignal(response) {
+  return /^__[A-Z0-9_]+__$/.test(response);
+}
+
+/**
+ * The text SAY speaks and shows. SAY repeats the user's words (manifest 2.1),
+ * so it must never pass the UI a control signal: "SAY __QUIT__" says QUIT and
+ * "SAY __COLOR_3__" says COLOR 3 instead of acting on them.
+ *
+ * @param {string} text - Normalized text after "SAY "
+ * @returns {string} Trimmed text, never a signal ('' if nothing is left)
+ */
+function sayText(text) {
+  const trimmed = text.trim();
+  return isSignal(trimmed) ? trimmed.replace(/_+/g, ' ').trim() : trimmed;
+}
+
+// The cascade generateParityError() builds: errors, RECOVERED, then PARITY
+const PARITY_CASCADE = /^(?:PARITY ERR \.\.\. \d+ \?\?\?\n)+PARITY ERR \.\.\. RECOVERED\nPARITY$/;
+
+/**
+ * @param {*} response - Chatbot response
+ * @returns {boolean} True for a PARITY ERR cascade, from SAY PARITY, a
+ *   profanity meltdown or <R> replaying either
+ */
+export function isParityCascade(response) {
+  return typeof response === 'string' && PARITY_CASCADE.test(response);
+}
+
+/**
+ * The words SBTALKER speaks for a response. The PARITY ERR cascade is shown
+ * in full but only "PARITY" is spoken: the original "ends with RECOVERED
+ * then speaks PARITY" (manifest 2.2), and the meltdown shows the same cascade
+ * (manifest 7.4). Every other response is spoken as shown.
+ *
+ * @param {*} response - Chatbot response as displayed
+ * @returns {*} 'PARITY' for a cascade, otherwise the response unchanged
+ */
+export function speechFor(response) {
+  return isParityCascade(response) ? 'PARITY' : response;
+}
+
+/**
+ * The words to speak for anything respond() returns: CRISIS_SPEECH for the
+ * crisis signal, nothing for the other UI signals, and speechFor() for a
+ * reply.
+ *
+ * @param {*} response - Chatbot response or UI signal
+ * @returns {string} Text to speak ('' for none)
+ */
+export function spokenText(response) {
+  if (response === CRISIS_SIGNAL) return CRISIS_SPEECH;
+  if (isSignal(response)) return '';
+  return String(speechFor(response) ?? '');
+}
+
 /**
  * Dr. Sbaitso Chatbot
  */
@@ -316,13 +645,25 @@ export class Chatbot {
    * @param {string} options.name - User's name (default: 'USER')
    */
   constructor(options = {}) {
-    this.name = options.name || 'USER';
-    this.lastInput = '';
-    this.conversationCount = 0;
     this.initialized = false;
-    this.profanityCount = 0;  // Tracks escalation toward meltdown
-    this.helpPage = -1;       // -1 = not in help, 0-2 = page index
-    this.inQuitMenu = false;  // True when showing quit menu
+    this.reset();
+    this.name = options.name || DEFAULT_NAME;
+  }
+
+  /**
+   * Forget the current patient, as the quit menu's <N>ew patient does
+   * (manifest 3.4): clears repetition memory, the profanity counter (and with
+   * it the escalation phase), HELP pager and quit menu state, the response
+   * kept for <R> replay, and the patient's name.
+   */
+  reset() {
+    this.name = DEFAULT_NAME;
+    this.lastInput = '';         // Repetition detection (manifest 8.2)
+    this.lastResponse = '';      // Replayed by <R> (manifest 5.1)
+    this.conversationCount = 0;
+    this.profanityCount = 0;     // Tracks escalation toward meltdown (manifest 7.4)
+    this.helpPage = -1;          // -1 = not in help, 0-2 = page index
+    this.inQuitMenu = false;     // True when showing quit menu
   }
 
   /**
@@ -360,29 +701,75 @@ export class Chatbot {
    * Process user input and generate a response
    *
    * @param {string} input - User's message
-   * @returns {string} Chatbot response
+   * @returns {string} Chatbot response, or a UI signal such as '__QUIT__' or
+   *   CRISIS_SIGNAL (see isSignal)
    */
   respond(input) {
+    // Crisis safety net first, for every input (owner decision, 2026-12-05):
+    // a self-harm message gets the help message instead of any classic reply,
+    // even inside SAY, the HELP pager or the quit menu. It leaves the
+    // conversation state alone: not kept for <R>, and not counted as
+    // repetition or profanity.
+    if (isCrisisMessage(input)) {
+      return CRISIS_SIGNAL;
+    }
+
     this.conversationCount++;
 
-    // Normalize input
-    const normalizedInput = input.trim().toUpperCase();
+    // Normalize input. Curly apostrophes (iOS Smart Punctuation) become
+    // straight ones, so "I’M" reflects like "I'M".
+    const normalizedInput = straightenQuotes(String(input ?? '')).trim().toUpperCase();
 
-    // Validation checks
+    // <R> replays the last response ("Enter <R> to listen to the last
+    // response", HELP page 1; manifest 5.1). The replay itself is not stored,
+    // and an open HELP pager stays open so <M> still pages.
+    if (normalizedInput === 'R' && this.lastResponse && !this.inQuitMenu) {
+      return this.lastResponse;
+    }
+
+    const response = this.generateResponse(normalizedInput);
+
+    // Keep real answers for <R>: UI signals, the silent "continue" and the
+    // quit menu prompt are not responses worth replaying.
+    if (response && !isSignal(response) && !this.inQuitMenu) {
+      this.lastResponse = response;
+    }
+    return response;
+  }
+
+  /**
+   * Generate a response for normalized (trimmed, uppercase) input
+   *
+   * @param {string} normalizedInput - Normalized user input
+   * @returns {string} Chatbot response or UI signal
+   * @private
+   */
+  generateResponse(normalizedInput) {
+    // HELP pager: <M> shows the next page, any other input leaves it (manifest 5.1)
+    if (this.helpPage >= 0) {
+      if (normalizedInput === 'M' && this.helpPage < HELP_PAGES.length - 1) {
+        this.helpPage++;
+        return HELP_PAGES[this.helpPage];
+      }
+      this.helpPage = -1;
+    }
+
+    // Empty input (manifest 8.1)
     if (!normalizedInput) {
-      return this.randomChoice(PATTERNS.validation.empty);
+      return PATTERNS.validation.empty;
     }
 
     // SAY command - direct text-to-speech (bypasses therapy AI)
     if (normalizedInput.startsWith('SAY ')) {
-      const text = normalizedInput.slice(4).trim();
+      const raw = normalizedInput.slice(4).trim();
+      if (raw === 'PARITY') {
+        return this.generateParityError();
+      }
+      const text = sayText(raw);
       if (!text) {
         return 'SOMETHING IS WRONG HERE';
       }
-      if (text === 'PARITY') {
-        return this.generateParityError();
-      }
-      return text;  // Return text literally to be spoken
+      return text;  // Spoken literally, but never a UI signal
     }
     if (normalizedInput === 'SAY') {
       return 'SOMETHING IS WRONG HERE';
@@ -402,17 +789,7 @@ export class Chatbot {
         return '__QUIT__';  // Signal UI to quit
       }
       // Still in quit menu, remind them
-      return '<C>ontinue  <N>ew patient  <Q>uit  .....';
-    }
-
-    // Handle HELP system navigation
-    if (this.helpPage >= 0) {
-      if (normalizedInput === 'M' && this.helpPage < 2) {
-        this.helpPage++;
-        return HELP_PAGES[this.helpPage];
-      }
-      // Any other input exits help
-      this.helpPage = -1;
+      return QUIT_MENU;
     }
 
     // HELP command
@@ -424,18 +801,24 @@ export class Chatbot {
     // QUIT command
     if (normalizedInput === 'QUIT') {
       this.inQuitMenu = true;
-      return '<C>ontinue  <N>ew patient  <Q>uit  .....';
+      return QUIT_MENU;
     }
 
     // GOODBYE command (personalized farewell + quit menu)
     if (normalizedInput === 'GOODBYE') {
       this.inQuitMenu = true;
-      return `GOOD BYE ${this.name}, AND HAVE A NICE DAY\n<C>ontinue  <N>ew patient  <Q>uit  .....`;
+      return `GOOD BYE ${this.name}, AND HAVE A NICE DAY\n${QUIT_MENU}`;
     }
 
     // Dot commands (start with .)
     if (normalizedInput.startsWith('.')) {
       return this.handleDotCommand(normalizedInput);
+    }
+
+    // Easter egg: a lone "A" (manifest 6.4). Must come before the too-short
+    // guard, which would otherwise swallow every single-letter input.
+    if (normalizedInput === 'A') {
+      return 'THE ANSWER IS ASHDKJHASDHGSAGHJADGAASDSAD';
     }
 
     if (normalizedInput.length < 3) {
@@ -454,10 +837,7 @@ export class Chatbot {
       return this.handleProfanity(normalizedInput);
     }
 
-    // Easter eggs (per research)
-    if (normalizedInput === 'A') {
-      return 'THE ANSWER IS ASHDKJHASDHGSAGHJADGAASDSAD';
-    }
+    // Easter egg (per research; manifest 6.4)
     if (normalizedInput.match(/\bWHERE\b/)) {
       return 'SOMEWHERE OVER THE RAINBOW';
     }
@@ -508,7 +888,9 @@ export class Chatbot {
     const iAmMatch = normalizedInput.match(/\bI (AM|FEEL|THINK|WANT|NEED|HAVE|LIKE|HATE)\s+(.+)/);
     if (iAmMatch) {
       const verb = iAmMatch[1];
-      const rest = iAmMatch[2].replace(/[.?!]$/, '');
+      // Echo the rest in the second person: "MY JOB" -> "YOUR JOB". The
+      // verb before it is context: "I LIKE YOU A LOT" -> "ME A LOT"
+      const rest = reflectPronouns(iAmMatch[2].replace(/[.?!]$/, ''), `I ${verb}`);
       // "I AM X" → "WHY ARE YOU X?" (not "WHY DO YOU AM X?")
       if (verb === 'AM') {
         return `WHY ARE YOU ${rest}?`;
@@ -587,9 +969,10 @@ export class Chatbot {
    * @returns {string} Response or signal to UI
    */
   handleDotCommand(input) {
-    const parts = input.slice(1).split(/\s+/);
-    const cmd = parts[0];
-    const arg = parts[1];
+    const [, cmd = '', rest = ''] = input.match(/^\.(\S*)\s*(.*)$/) || [];
+    // Numeric arguments are exactly one digit: "c is a background color number
+    // from 0 - 7", "v is a digit from 0 - 9" (HELP page 1; manifest 4)
+    const arg = rest.trim();
 
     switch (cmd) {
       case 'QUIT':
@@ -600,9 +983,8 @@ export class Chatbot {
         }
         return 'USAGE: .WIDTH 40 or .WIDTH 80';
       case 'COLOR':
-        const color = parseInt(arg);
-        if (!isNaN(color) && color >= 0 && color <= 7) {
-          return `__COLOR_${color}__`;
+        if (/^[0-7]$/.test(arg)) {
+          return `__COLOR_${arg}__`;
         }
         return 'USAGE: .COLOR c (where c is 0-7)';
       case 'TONE':
@@ -611,21 +993,18 @@ export class Chatbot {
         }
         return 'USAGE: .TONE t (where t is 0 or 1)';
       case 'VOLUME':
-        const vol = parseInt(arg);
-        if (!isNaN(vol) && vol >= 0 && vol <= 9) {
-          return `VOLUME SET TO ${vol}`;
+        if (/^[0-9]$/.test(arg)) {
+          return `VOLUME SET TO ${arg}`;
         }
         return 'USAGE: .VOLUME v (where v is 0-9)';
       case 'PITCH':
-        const pitch = parseInt(arg);
-        if (!isNaN(pitch) && pitch >= 0 && pitch <= 9) {
-          return `PITCH SET TO ${pitch}`;
+        if (/^[0-9]$/.test(arg)) {
+          return `PITCH SET TO ${arg}`;
         }
         return 'USAGE: .PITCH p (where p is 0-9)';
       case 'SPEED':
-        const speed = parseInt(arg);
-        if (!isNaN(speed) && speed >= 0 && speed <= 9) {
-          return `SPEED SET TO ${speed}`;
+        if (/^[0-9]$/.test(arg)) {
+          return `SPEED SET TO ${arg}`;
         }
         return 'USAGE: .SPEED s (where s is 0-9)';
       case 'ECHO':
@@ -639,22 +1018,15 @@ export class Chatbot {
   }
 
   /**
-   * Reflect pronouns in user input
+   * Reflect pronouns in user input (for echoing a question back)
    *
-   * @param {string} input - User input
-   * @returns {string} Reflected input or null
+   * @param {string} input - Normalized user input
+   * @returns {string|null} Reflected input without question marks, or null if
+   *   nothing is left to echo
    */
   reflectInput(input) {
-    let reflected = input;
-
-    for (const [pattern, replacement] of PRONOUN_SWAPS) {
-      reflected = reflected.replace(pattern, replacement);
-    }
-
-    // Remove question mark and clean up
-    reflected = reflected.replace(/\?/g, '').trim();
-
-    return reflected !== input ? reflected : null;
+    const reflected = reflectPronouns(input).replace(/\?/g, '').trim();
+    return reflected || null;
   }
 
   /**
