@@ -1000,9 +1000,15 @@ describe('closed-loop pacing', () => {
     const { audio } = setup(() => 0);
     const waited = await speakTimed(audio);
     assert.ok(waited >= ESTIMATE, `ended ${waited} ms after Enter`);
-    // Polling stopped at the start timeout, long before the estimate ran out
-    const pollsAtTimeout = startTimeoutMs / pollMs + 10;
-    assert.ok(audio.levelCalls <= pollsAtTimeout, `${audio.levelCalls} polls`);
+    // Polling stopped at the start timeout, long before the estimate ran out.
+    // Node truncates the scaled 2.5 ms poll delay to 2 ms, so up to 100 polls
+    // fit in the timeout; x1.5 for timers firing early on a fast runner, still
+    // well under the 225 polls of polling until the estimate.
+    const tick = Math.max(1, Math.trunc(pollMs * SCALE));
+    const pollsAtTimeout = (startTimeoutMs * SCALE) / tick;
+    const pollsAtEstimate = (ESTIMATE * SCALE) / tick;
+    assert.ok(pollsAtTimeout * 1.5 < pollsAtEstimate, 'the bound cannot tell the two apart');
+    assert.ok(audio.levelCalls <= pollsAtTimeout * 1.5, `${audio.levelCalls} polls`);
   });
 
   it('falls back to the estimate when the AudioContext is not running', async () => {
