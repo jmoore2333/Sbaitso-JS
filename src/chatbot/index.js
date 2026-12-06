@@ -705,20 +705,21 @@ export class Chatbot {
    *   CRISIS_SIGNAL (see isSignal)
    */
   respond(input) {
-    // Crisis safety net first, for every input (owner decision, 2026-12-05):
-    // a self-harm message gets the help message instead of any classic reply,
-    // even inside SAY, the HELP pager or the quit menu. It leaves the
+    // Normalize input. Curly apostrophes (iOS Smart Punctuation) become
+    // straight ones, so "I’M" reflects like "I'M".
+    const normalizedInput = straightenQuotes(String(input ?? '')).trim().toUpperCase();
+
+    // Crisis safety net first (owner decisions, 2026-12-05): a plain
+    // statement about suicide or self-harm gets the help message instead of
+    // any classic reply, even inside the HELP pager or the quit menu. SAY is
+    // left alone: it only makes the doctor talk. The check leaves the
     // conversation state alone: not kept for <R>, and not counted as
     // repetition or profanity.
-    if (isCrisisMessage(input)) {
+    if (!normalizedInput.startsWith('SAY ') && isCrisisMessage(input)) {
       return CRISIS_SIGNAL;
     }
 
     this.conversationCount++;
-
-    // Normalize input. Curly apostrophes (iOS Smart Punctuation) become
-    // straight ones, so "I’M" reflects like "I'M".
-    const normalizedInput = straightenQuotes(String(input ?? '')).trim().toUpperCase();
 
     // <R> replays the last response ("Enter <R> to listen to the last
     // response", HELP page 1; manifest 5.1). The replay itself is not stored,

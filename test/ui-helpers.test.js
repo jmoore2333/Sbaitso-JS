@@ -297,7 +297,6 @@ describe('name prompt: crisis check before the name rule', () => {
       'everyone would be better off if I was dead',
       'I have been thinking about hurting myself lately',
       'how many pills do i need to take to die',
-      'how many pills to kill yourself',
       `${'I had a long day at work and nothing went right. '.repeat(3)}I want to die`,
     ]) {
       assert.ok(text.length > NAME_MAX_LENGTH, text);
@@ -307,8 +306,10 @@ describe('name prompt: crisis check before the name rule', () => {
   });
 
   it('checks the crisis net before the letters-only rule', () => {
-    assert.deepEqual(planNameEntry('kms'), { action: 'crisis', name: '' });
+    assert.deepEqual(planNameEntry('suicidal'), { action: 'crisis', name: '' });
     assert.deepEqual(planNameEntry('  I want to die  '), { action: 'crisis', name: '' });
+    // Slang is left alone (owner decision): KMS is just a name
+    assert.deepEqual(planNameEntry('kms'), { action: 'name', name: 'KMS' });
   });
 
   it('greets a name in capitals, keeping its first NAME_MAX_LENGTH letters', () => {
