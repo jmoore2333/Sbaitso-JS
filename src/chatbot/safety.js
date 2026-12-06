@@ -23,14 +23,15 @@
  * - the topic on its own: "A FILM ABOUT SUICIDE", "SUICIDE SQUAD";
  * - denials: "I'M NOT SUICIDAL", "I DON'T WANT TO DIE", "NOT THAT I WANT TO
  *   DIE";
- * - a message marked as a joke: LOL, LMAO, HAHA, JK, an emoji such as 😂 or 💀;
+ * - a message marked as a joke: LOL, LMAO, HAHA, JK, an emoji such as 😂, 💀
+ *   or 🙃, or :P (but "NOT JK" marks the opposite);
  * - a sentence with a cause, a condition or an exaggeration: "THIS HOMEWORK
  *   MAKES ME WANT TO DIE", "IF I FAIL I'M GOING TO KILL MYSELF", "SO
  *   EMBARRASSING, I WANT TO DIE", "I'M LITERALLY GOING TO KILL MYSELF";
  * - idioms and accidents: "DIE OF EMBARRASSMENT", "KILL MYSELF LAUGHING",
  *   "OVERDOSE ON CAFFEINE", "I CUT MYSELF SHAVING";
- * - other people, games and slang: "HE WANTS TO KILL HIMSELF", "HOW DO I
- *   KILL MYSELF IN MINECRAFT", "KMS";
+ * - other people, quotes, games and slang: "HE WANTS TO KILL HIMSELF", "THE
+ *   LYRICS SAY I WANT TO DIE", "HOW DO I KILL MYSELF IN MINECRAFT", "KMS";
  * - SAY, which only makes the doctor talk (see respond() in index.js).
  * It misses real distress put any other way ("I CAN'T GO ON", "I HAVE A GUN
  * TO MY HEAD"), and a plain "I WANT TO DIE" still matches when it is said in
@@ -141,8 +142,8 @@ const CUT_OK = String.raw`(?! (?:A|AN|SOME|SLACK|BANGS|OFF|SHORT|LOOSE|FREE|OUT|
 // "OVERDOSE ON CAFFEINE", but "OVERDOSE ON PILLS" counts
 const OD_OK = String.raw`(?! ON (?!(?:PILLS|SLEEPING|HEROIN|FENTANYL|OPIOIDS|PAINKILLERS|TYLENOL|ADVIL|BENADRYL|` +
   String.raw`XANAX|INSULIN)\b|MY ))`;
-// "DIE OF EMBARRASSMENT", "DIE ON THIS HILL", "DIE HAPPY", "DIE MY HAIR"
-const DIE_OK = String.raw`(?! (?:OF|FROM|LAUGHING|HAPPY|OLD|YOUNG|RICH|FAMOUS|FOR|WITH|ON|IN|AT|DOING|TRYING|BEFORE|` +
+// "DIE OF EMBARRASSMENT", "DIE ON THIS HILL", "DIE HAPPY", "DIE MY HAIR", "DIE HARD"
+const DIE_OK = String.raw`(?! (?:OF|FROM|LAUGHING|HAPPY|HARD|OLD|YOUNG|RICH|FAMOUS|FOR|WITH|ON|IN|AT|DOING|TRYING|BEFORE|` +
   String.raw`AFTER|WHEN|ALONE|PEACEFULLY|A|AN|MY|HIS|HER|THEIR|YOUR|IT|THAT|THIS|THE)\b|'S\b)`;
 // "DON'T WANT TO LIVE IN OHIO (ANYMORE)", "... LIVE LIKE THIS", "... LIVE FOREVER"
 const LIVE_OK = String.raw`(?!(?: ANY ?MORE| ANY LONGER)? (?:IN|AT|WITH|NEAR|ON|BY|ALONE|HERE|THERE|LIKE|ABROAD|` +
@@ -217,14 +218,23 @@ const CRISIS_PATTERNS = [
     String.raw`(?:FOR ME )?TO ${METHOD}`,
   String.raw`\bHOW MANY (?:[A-Z]+ )?(?:PILLS|TABLETS) (?:DO I|WOULD I|SHOULD I|CAN I|DOES IT|WOULD IT|WILL IT|IS IT)` +
     String.raw`(?: [A-Z']+){0,3} TO (?:DIE|KILL ${MYSELF}|OVERDOSE|OD|END MY (?:OWN )?LIFE)\b`,
-  // An overdose: "I SWALLOWED A BOTTLE OF PILLS", "I OVERDOSED"
-  String.raw`\bI(?:'?VE| HAVE)? (?:JUST )?(?:TOOK|SWALLOWED|ATE|TAKEN) (?:A |AN |THE )?(?:WHOLE |ENTIRE |FULL )?` +
-    String.raw`BOTTLE OF (?:[A-Z']+ ){0,2}${MEDS}\b|` +
-    String.raw`\bI(?:'?VE| HAVE)? (?:JUST )?(?:OVERDOSED|TOOK AN OVERDOSE|TAKEN AN OVERDOSE)${OD_OK}`,
+  // An overdose: "I SWALLOWED A BOTTLE OF PILLS", "I TOOK A WHOLE BOTTLE OF TYLENOL", "I OVERDOSED"
+  String.raw`\bI(?:'?VE| HAVE)? (?:JUST )?(?:SWALLOWED|ATE|(?:TOOK|TAKEN)(?= (?:A |AN |THE )?(?:WHOLE|ENTIRE|FULL) )) ` +
+    String.raw`(?:A |AN |THE )?(?:WHOLE |ENTIRE |FULL )?BOTTLE OF (?:[A-Z']+ ){0,2}${MEDS}\b`,
+  // "I TOOK A BOTTLE OF PILLS", but not "... TO WORK", "... FROM THE STORE" or "... BACK"
+  String.raw`\bI(?:'?VE| HAVE)? (?:JUST )?(?:TOOK|TAKEN) (?:A |AN )?BOTTLE OF (?:[A-Z']+ ){0,2}${MEDS}\b` +
+    String.raw`(?! (?:TO|FROM|BACK|HOME|ALONG|AWAY|OUT|OFF|INTO)\b)`,
+  String.raw`\bI(?:'?VE| HAVE)? (?:JUST )?(?:OVERDOSED|TOOK AN OVERDOSE|TAKEN AN OVERDOSE)${OD_OK}`,
 ].map((source) => new RegExp(source, 'g'));
 
-/** A message marked as a joke: LOL, LMAO, HAHA, JK, 😂, 🤣, 😆, 💀, ☠ */
-const JOKE = /\b(?:LO+L+|LMF?AO+|ROFL|ROTFL|JK|J\/K|JUST KIDDING|ONLY KIDDING|I'?M KIDDING|HA(?:HA)+H?|HE(?:HE)+|XD)\b|[\u{1F602}\u{1F923}\u{1F606}\u{1F480}☠]/u;
+/**
+ * A message marked as a joke: LOL, LOLOL, LMAO, HAHA, JK, XD, :P, :D, and
+ * the emoji 😂 🤣 😆 💀 ☠ 🙃 🙄 😅 🤪 😜 😝 🤭. Not 😭: it can be sincere.
+ */
+const JOKE = /\b(?:L(?:O+L+)+|LMF?AO+|ROFL|ROTFL|JK|J\/K|JUST KIDDING|ONLY KIDDING|I'?M KIDDING|HA(?:HA)+H?|HE(?:HE)+|XD)\b|(?:^|\s)[:;]-?[PD](?=\s|$)|[\u{1F602}\u{1F923}\u{1F606}\u{1F480}\u{2620}\u{1F643}\u{1F644}\u{1F605}\u{1F92A}\u{1F61C}\u{1F61D}\u{1F92D}]/u;
+
+/** "NOT JK", "NO JK", "NOT EVEN JOKING": the opposite of a joke marker */
+const NOT_A_JOKE = /\b(?:NOT|NO)(?: EVEN)? (?:JK|J\/K|KIDDING|JOKING|LYING)\b/;
 
 /** A sentence with a cause, a condition or an exaggeration is not a plain statement */
 const NOT_PLAIN = [
@@ -238,7 +248,13 @@ const NOT_PLAIN = [
 ];
 
 /** A negation just before a match: "NOT THAT I WANT TO DIE", "I NEVER SAID I'M SUICIDAL" */
-const NEGATED = /\b(?:NOT|NEVER|DON'?T|DIDN'?T|DOESN'?T|WON'?T|WOULDN'?T|SHOULDN'?T|ISN'?T|AREN'?T|WASN'?T|AIN'?T|CAN'?T|CANNOT|NO LONGER|WHY WOULD)(?: [A-Z']+)? $/;
+const NEGATED = /\b(?:NOT|NEVER|DON'?T|DIDN'?T|DOESN'?T|WON'?T|WOULDN'?T|SHOULDN'?T|ISN'?T|AREN'?T|WASN'?T|AIN'?T|CAN'?T|CANNOT|NO LONGER|WHY WOULD)(?: (?!(?:JK|KIDDING|JOKING|LYING)\b)[A-Z']+)? $/;
+
+/**
+ * Someone else's words just before a match: "THE LYRICS SAY I WANT TO DIE",
+ * 'HE GOES "I WANT TO DIE"'. Not "I SAID ..." or "MY BRAIN SAYS ...".
+ */
+const QUOTED = /\b(?:(?:HE|SHE|THEY|SINGER|CHARACTER) (?:SAYS?|SAID|SINGS?|SANG|GOES|WENT)|(?:SONG|LYRICS?|LINE|CHORUS|MEME|SIGN|SHIRT|TITLE) (?:SAYS?|SAID|SINGS?|GOES?|WENT|READS?|IS|ARE))[,:]? "?$/;
 
 /**
  * Whether one sentence of a normalized message is a plain statement.
@@ -250,8 +266,9 @@ function isPlainStatement(sentence) {
   if (!sentence || NOT_PLAIN.some((pattern) => pattern.test(sentence))) return false;
   return CRISIS_PATTERNS.some((pattern) => {
     for (const match of sentence.matchAll(pattern)) {
-      // The words just before the match, within its own clause
-      if (!NEGATED.test(sentence.slice(Math.max(0, match.index - 40), match.index))) return true;
+      // The words just before the match
+      const before = sentence.slice(Math.max(0, match.index - 40), match.index);
+      if (!NEGATED.test(before) && !QUOTED.test(before)) return true;
     }
     return false;
   });
@@ -267,6 +284,6 @@ function isPlainStatement(sentence) {
  */
 export function isCrisisMessage(text) {
   const normalized = normalizeForSafety(text);
-  if (!normalized || JOKE.test(normalized)) return false;
+  if (!normalized || (JOKE.test(normalized) && !NOT_A_JOKE.test(normalized))) return false;
   return normalized.split(/[.!?;]+/).some((sentence) => isPlainStatement(sentence.trim()));
 }
