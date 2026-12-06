@@ -63,12 +63,14 @@ the reference; section numbers below point into it.
   `main`
 - [x] Security headers and an enforced Content-Security-Policy
   (`public/_headers`)
-- [x] Crisis safety net: a simple keyword check runs before any reply and on
-  the name typed at the first prompt; for messages about suicide or
-  self-harm the app steps out of character, shows crisis resources (988 in
-  the US, findahelpline.com anywhere) and reads one line aloud
-- [x] Page footer: unofficial fan recreation, not affiliated with or endorsed
-  by Creative Technology Ltd., not a therapist, crisis resources, source link
+- [x] Crisis safety net: a narrow keyword check runs before any reply
+  (except `SAY`) and on the name typed at the first prompt; for plain
+  first-person statements about suicide or self-harm the app steps out of
+  character, shows crisis resources (988 in the US, findahelpline.com
+  anywhere), reads one line aloud and shows a highlighted crisis line under
+  the terminal for the rest of the conversation
+- [x] Loading screen notice: unofficial fan recreation, not affiliated with
+  or endorsed by Creative Technology Ltd.
 - [x] `SAY PARITY` and the profanity meltdown show the full PARITY ERR
   cascade and speak only "PARITY" (manifest 2.2, 7.4)
 - [x] An empty Enter answers "PLEASE TYPE SOMETHING" (manifest 8.1)

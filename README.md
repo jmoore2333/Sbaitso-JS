@@ -6,7 +6,7 @@
 
 **The 1991 DOS AI therapist, faithfully recreated for the modern web.**
 
-**Live demo: [https://sbaitso-js.bdvc.club](https://sbaitso-js.bdvc.club)**
+**Live demo: [https://drsbaitso.moore.nyc](https://drsbaitso.moore.nyc)**
 
 [Setup Guide](#quick-start) · [How It Works](#how-it-works) · [Safety Note](#safety-note)
 
@@ -74,9 +74,11 @@ The original's `.READ` and `.PARAM` are not implemented.
 
 Dr. Sbaitso was a tech demo, not a therapist, and neither is this recreation.
 
-One deliberate change from the original, which had no such check: before any reply, and on the name typed at the first prompt, a simple keyword check looks for messages about suicide or self-harm. When a message looks like one, the app steps out of character. Instead of a classic reply it shows a short, plain message with crisis resources: in the US, call or text **988** (with Call and Text buttons); anywhere, **[findahelpline.com](https://findahelpline.com)**; in immediate danger, your local emergency number. The voice reads one line asking you to talk to a real person, and then the conversation goes on. It is a keyword check, not a safety system: it can miss things, and it sometimes shows the message when it is not needed.
+One deliberate change from the original, which had no such check: before any reply, and on the name typed at the first prompt, a narrow keyword check looks for plain first-person statements about suicide or self-harm, such as "I want to kill myself" or "I'm suicidal". Everything else gets the classic replies, so a silly conversation stays in character: the topic on its own, denials, jokes ("lol", "haha", 😂), exaggeration ("this homework makes me want to die") and idioms ("I could die laughing"). `SAY` is left alone too, since it only makes the doctor talk.
 
-A small footer under the terminal says the same: this is an unofficial fan recreation, not affiliated with or endorsed by Creative Technology Ltd., and not a therapist. It also gives the crisis resources (988 in the US, findahelpline.com) and links to this source code. It appears once the loading screen closes.
+When a message matches, the app steps out of character. Instead of a classic reply it shows a short, plain message with crisis resources: in the US, call or text **988** (with Call and Text buttons); anywhere, **[findahelpline.com](https://findahelpline.com)**; in immediate danger, your local emergency number. The voice reads one line asking you to talk to a real person. A highlighted line under the terminal then keeps 988 and findahelpline.com in view for the rest of the conversation, and the conversation goes on. It is a keyword check, not a safety system: it misses distress put any other way, and it can still answer a dark joke said plainly.
+
+The loading screen says that this is an unofficial fan recreation, not affiliated with or endorsed by Creative Technology Ltd.
 
 ## Quick Start
 

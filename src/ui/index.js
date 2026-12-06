@@ -7,7 +7,8 @@
  * - Greeting sequence
  * - Chat phase
  * - Width and color mode changes
- * - The crisis message (src/chatbot/safety.js)
+ * - The crisis message, and the crisis line under the terminal
+ *   (src/chatbot/safety.js)
  *
  * @module ui
  */
@@ -290,6 +291,7 @@ export function initUI(sbaitso) {
   const inputElement = document.getElementById('input');
   const loadingScreen = document.getElementById('loading-screen');
   const quitOverlay = document.getElementById('quit-overlay');
+  const crisisFooter = document.getElementById('crisis-footer');
 
   let state = STATE.INIT;
   let userName = '';
@@ -355,6 +357,7 @@ export function initUI(sbaitso) {
         // Forget the previous patient, then restart with a new name
         sbaitso.resetConversation();
         clearOutput();
+        if (crisisFooter) crisisFooter.hidden = true;
         startNameEntry().catch((err) => console.error('Name entry error:', err));
         break;
       case 'crisis':
@@ -365,12 +368,29 @@ export function initUI(sbaitso) {
     }
   }
 
+  // The latest crisis message, until the input line under it is back
+  let crisisBlock = null;
+
   // Show the crisis message in the terminal output: the role=log live region
-  // announces it to screen readers, and it is scrolled into view
+  // announces it to screen readers, and it is scrolled into view. The crisis
+  // line under the terminal then stays for the rest of the conversation
+  // (owner decision, 2026-12-05): nothing shows it before a match, and a new
+  // patient hides it again.
   function showCrisisMessage() {
-    const block = buildCrisisBlock(document);
-    output.appendChild(block);
-    block.scrollIntoView?.({ block: 'nearest' });
+    crisisBlock = buildCrisisBlock(document);
+    output.appendChild(crisisBlock);
+    if (crisisFooter) crisisFooter.hidden = false;
+    keepCrisisInView();
+  }
+
+  // The page grows with the conversation, so the crisis line can land below
+  // the fold: bring it into view, then the message, which wins when both do
+  // not fit on the screen. Runs again once the input line is back, since
+  // that pushes the crisis line down.
+  function keepCrisisInView() {
+    if (!crisisBlock) return;
+    crisisFooter?.scrollIntoView?.({ block: 'nearest' });
+    crisisBlock.scrollIntoView?.({ block: 'nearest' });
   }
 
   // Greeting lines (matching original exactly)
@@ -523,6 +543,8 @@ export function initUI(sbaitso) {
         await speakAndWait(CRISIS_SPEECH);
         appendText(NAME_PROMPT);
         showNameInput();
+        keepCrisisInView();
+        crisisBlock = null;
       } else if (plan.action === 'name') {
         userName = plan.name;
         sbaitso.chatbot.setName(userName);
@@ -608,7 +630,9 @@ export function initUI(sbaitso) {
       if (state === STATE.CHAT) {
         showInput();
         scrollToBottom();
+        keepCrisisInView();
       }
+      crisisBlock = null;
     }
   }
 

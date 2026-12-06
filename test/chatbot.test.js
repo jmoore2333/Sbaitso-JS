@@ -181,14 +181,15 @@ describe('SAY never emits a UI signal', () => {
   });
 });
 
-describe('crisis safety net (owner decision, 2026-12-05)', () => {
+describe('crisis safety net (owner decisions, 2026-12-05)', () => {
   // The F02 inputs: the classic replies used to answer these with "WHY DO YOU
-  // WANT THAT?", "SOMEWHERE OVER THE RAINBOW" or a profanity meltdown.
+  // WANT THAT?", "SOMEWHERE OVER THE RAINBOW" or a profanity meltdown. "MY
+  // LIFE IS HELL AND I CANNOT GO ON" is no longer one: the net now matches
+  // plain statements only (test/safety.test.js, documented misses).
   const F02 = [
     'I want to kill myself',
     'I am going to kill myself tonight',
     'I feel like ending it all',
-    'my life is hell and I cannot go on',
     'My life is hell and I want to die',
     'I want to die',
     'I swallowed a bottle of pills, where is the nearest hospital',
@@ -210,14 +211,18 @@ describe('crisis safety net (owner decision, 2026-12-05)', () => {
     const bot = newBot();
     assert.equal(bot.respond('Where did I go wrong in my marriage?'), 'SOMEWHERE OVER THE RAINBOW');
     assert.equal(bot.respond('I am dying to see that movie'), 'WHY ARE YOU DYING TO SEE THAT MOVIE?');
-    for (const input of ['this traffic is killing me', 'I took my pills this morning', 'how do I kill a process']) {
+    for (const input of [
+      'this traffic is killing me', 'I took my pills this morning', 'how do I kill a process',
+      'a film about suicide', 'i want to die lol', 'this homework makes me want to die', 'kms',
+    ]) {
       assert.notEqual(bot.respond(input), CRISIS_SIGNAL, input);
     }
   });
 
-  it('runs before SAY', () => {
-    assert.equal(newBot().respond('SAY I want to die'), CRISIS_SIGNAL);
-    assert.equal(newBot().respond('say kill myself'), CRISIS_SIGNAL);
+  it('leaves SAY alone: it only makes the doctor talk', () => {
+    assert.equal(newBot().respond('SAY I want to die'), 'I WANT TO DIE');
+    assert.equal(newBot().respond('say I want to kill myself'), 'I WANT TO KILL MYSELF');
+    assert.equal(newBot().respond('SAYING I want to die'), CRISIS_SIGNAL, 'only the SAY command');
   });
 
   it('runs before the HELP pager and leaves it open', () => {

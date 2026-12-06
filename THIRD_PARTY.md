@@ -50,7 +50,7 @@ terms.
 
 ## Cloudflare Web Analytics (live site only)
 
-- The live site, <https://sbaitso-js.bdvc.club>, has Cloudflare Web
+- The live site, <https://drsbaitso.moore.nyc>, has Cloudflare Web
   Analytics turned on. Cloudflare adds its beacon script (from
   `static.cloudflareinsights.com`) to the page, and the beacon reports page
   views to `cloudflareinsights.com`. The script is not part of this

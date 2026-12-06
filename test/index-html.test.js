@@ -1,7 +1,8 @@
 /**
  * index.html checks: pinned js-dos with Subresource Integrity (F08),
- * LF line endings (F44), accessibility attributes (G02), and the site footer
- * and crisis message styles (owner decisions 1 and 2, 2026-12-05).
+ * LF line endings (F44), accessibility attributes (G02), the crisis line, the
+ * non-affiliation notice and the crisis message styles (owner decisions,
+ * 2026-12-05).
  */
 
 import { describe, it } from 'node:test';
@@ -137,50 +138,39 @@ function contrast(a, b) {
 // The eight .COLOR backgrounds (manifest 4)
 const COLOR_BACKGROUNDS = Array.from({ length: 8 }, (_, n) => style(`body.color-${n}`)['background-color']);
 
-describe('site footer (owner decisions, 2026-12-05)', () => {
-  const footerMatch = html.match(/<footer id="site-footer">([\s\S]*?)<\/footer>/);
+describe('crisis line under the terminal (owner decisions, 2026-12-05)', () => {
+  const footerMatch = html.match(/<footer id="crisis-footer" hidden>([\s\S]*?)<\/footer>/);
   const footer = footerMatch?.[1] ?? '';
   const paragraphs = [...footer.matchAll(/<p>([\s\S]*?)<\/p>/g)]
     .map(([, p]) => p.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
   const links = [...footer.matchAll(/(<a\b[^>]*>)([\s\S]*?)<\/a>/g)]
     .map(([, start, text]) => ({ ...attributes(start), text }));
 
-  it('sits in the screen right after the terminal, outside it', () => {
-    assert.ok(footerMatch, 'no footer#site-footer');
+  it('sits right after the terminal, hidden until the crisis check matches', () => {
+    assert.ok(footerMatch, 'no footer#crisis-footer with the hidden attribute');
     const terminal = html.match(/<div id="terminal">.*<\/div>/);
     assert.ok(terminal, 'the terminal is one line of markup');
     assert.doesNotMatch(terminal[0], /footer/);
-    assert.match(html.slice(terminal.index + terminal[0].length), /^\s*<footer id="site-footer">[\s\S]*?<\/footer>\s*<\/div>/);
+    assert.match(html.slice(terminal.index + terminal[0].length), /^\s*<footer id="crisis-footer" hidden>[\s\S]*?<\/footer>\s*<\/div>/);
+    assert.equal(style('#crisis-footer[hidden]').display, 'none');
+    assert.equal(style('#crisis-footer').display, undefined, 'no display rule that overrides hidden');
   });
 
-  it('shows the notice, the help line and the source link, word for word', () => {
-    assert.deepEqual(paragraphs, [
-      'Unofficial fan recreation, not affiliated with or endorsed by Creative Technology Ltd.',
-      'Not a therapist. In crisis? Call or text 988 (US) or visit findahelpline.com',
-      'Source on GitHub',
+  it('says the help line, word for word, and nothing else', () => {
+    assert.deepEqual(paragraphs, ['Not a therapist. In crisis? Call or text 988 (US) or visit findahelpline.com']);
+  });
+
+  it('links findahelpline.com in a new tab without access to the page', () => {
+    assert.deepEqual(links.map(({ href, text, target, rel }) => [href, text, target, rel]), [
+      ['https://findahelpline.com', 'findahelpline.com', '_blank', 'noopener noreferrer'],
     ]);
   });
 
-  it('links findahelpline.com and the GitHub source', () => {
-    assert.deepEqual(links.map(({ href, text }) => [href, text]), [
-      ['https://findahelpline.com', 'findahelpline.com'],
-      ['https://github.com/jmoore2333/Sbaitso-JS', 'Source on GitHub'],
-    ]);
-  });
-
-  it('opens every external link on the page in a new tab without access to it', () => {
-    const external = [...html.matchAll(/<a\b[^>]*href="https?:[^"]*"[^>]*>/g)].map(([start]) => attributes(start));
-    assert.ok(external.length >= 2);
-    for (const link of external) {
-      assert.equal(link.target, '_blank', link.href);
-      assert.equal(link.rel, 'noopener noreferrer', link.href);
-    }
-  });
-
-  it('meets WCAG AA contrast on its own background, whatever the .COLOR', () => {
-    const box = style('#site-footer');
-    const link = style('#site-footer a');
+  it('stands out, with AA contrast on its own background whatever the .COLOR', () => {
+    const box = style('#crisis-footer');
+    const link = style('#crisis-footer a');
     assert.match(box['background-color'], /^#[0-9A-F]{6}$/i, 'an opaque background of its own');
+    assert.match(box.border, /^2px solid #[0-9A-F]{6}$/i, 'a highlight border');
     assert.ok(contrast(box.color, box['background-color']) >= 4.5, 'text');
     assert.ok(contrast(link.color, box['background-color']) >= 4.5, 'links');
     // Why it needs its own background: its text would fail on some .COLOR
@@ -189,23 +179,49 @@ describe('site footer (owner decisions, 2026-12-05)', () => {
   });
 
   it('marks links clearly and shows keyboard focus', () => {
-    assert.equal(style('#site-footer a')['text-decoration'], 'underline');
-    assert.match(style('#site-footer a:focus-visible').outline, /^2px solid #FFFFFF$/i);
+    assert.equal(style('#crisis-footer a')['text-decoration'], 'underline');
+    assert.match(style('#crisis-footer a:focus-visible').outline, /^2px solid #FFFFFF$/i);
   });
 
   it('stays in the page flow and never moves', () => {
-    const box = style('#site-footer');
+    const box = style('#crisis-footer');
     assert.equal(box.position, undefined, 'not fixed or sticky over the terminal');
     assert.equal(box.flex, 'none');
-    for (const selector of ['#site-footer', '#site-footer a', '#site-footer p + p']) {
+    for (const selector of ['#crisis-footer', '#crisis-footer a']) {
       assert.equal(style(selector).animation, undefined, selector);
       assert.equal(style(selector).transition, undefined, selector);
     }
   });
 
-  it('fits the small mobile viewport, so it is in view on first load', () => {
+  it('sizes the screen to the small mobile viewport', () => {
     assert.equal(style('#screen')['min-height'], '100svh');
     assert.match(css, /#screen \{[^}]*min-height: 100vh;\s*min-height: 100svh;/, '100vh first, for older browsers');
+  });
+});
+
+describe('non-affiliation notice (owner decision, 2026-12-05)', () => {
+  const loading = html.match(/<div id="loading-screen">([\s\S]*?)\n {2}<\/div>/);
+
+  it('is on the loading screen, word for word, and only there', () => {
+    assert.ok(loading, 'no loading screen');
+    const notice = loading[1].match(/<div class="loading-notice">([^<]*)<\/div>/);
+    assert.ok(notice, 'no notice on the loading screen');
+    assert.equal(notice[1], 'Unofficial fan recreation, not affiliated with or endorsed by Creative Technology Ltd.');
+    assert.equal(html.match(/Unofficial fan recreation/g).length, 1);
+  });
+
+  it('meets WCAG AA contrast on the loading screen', () => {
+    assert.ok(contrast(style('.loading-notice').color, style('#loading-screen')['background-color']) >= 4.5);
+  });
+
+  it('stays in view while phones wait for TAP TO START', () => {
+    assert.doesNotMatch(css, /waiting-for-tap[^{]*\.loading-notice/);
+  });
+
+  it('leaves the page with one external link, the helpline', () => {
+    assert.doesNotMatch(html, /github\.com/, 'no source link on the page');
+    const external = [...html.matchAll(/<a\b[^>]*href="https?:[^"]*"[^>]*>/g)].map(([start]) => attributes(start));
+    assert.deepEqual(external.map((link) => link.href), ['https://findahelpline.com']);
   });
 });
 
